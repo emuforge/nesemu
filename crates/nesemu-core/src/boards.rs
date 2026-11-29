@@ -218,6 +218,8 @@ pub trait Mapper: Clone + Send + 'static {
     fn count_cycles(&mut self, _wires: &mut Wires) {}
     /// See [`Board::end_frame`].
     fn end_frame(&mut self, _frame: Clock) {}
+    /// See [`Board::reset`]. Time has started again.
+    fn reset(&mut self) {}
     /// Saves or loads the mapper's own registers.
     fn state(&mut self, _io: &mut StateIo) {}
 }
@@ -293,6 +295,10 @@ impl<M: Mapper> Board for Banked<M> {
     }
     fn end_frame(&mut self, frame: Clock) {
         self.mapper.end_frame(frame);
+    }
+    fn reset(&mut self) {
+        self.mapper.end_frame(Clock::MAX);
+        self.mapper.reset();
     }
     fn state(&mut self, io: &mut StateIo) {
         self.memory.state(io);
@@ -794,6 +800,13 @@ impl Mapper for Mmc3 {
     }
     fn end_frame(&mut self, frame: Clock) {
         self.counts_at = self.counts_at.saturating_sub(frame);
+    }
+    fn reset(&mut self) {
+        // The PPU has nothing on its bus.
+        self.line = false;
+        if self.kind == Kind::Mmc6 {
+            self.extra = 0;
+        }
     }
     fn state(&mut self, io: &mut StateIo) {
         Stateful::state(self, io);

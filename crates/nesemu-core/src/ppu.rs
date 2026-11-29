@@ -358,6 +358,20 @@ impl Ppu {
         self.mask & mask::RENDERING != 0 && self.line != VBLANK
     }
 
+    /// Presses the reset button. The palette, the address in use and the picture stay, and
+    /// registers do not listen for a frame.
+    pub fn reset(&mut self) {
+        let fresh = Self::new();
+        let old = std::mem::replace(self, fresh);
+        self.scroll.address = old.scroll.address;
+        self.oam_address = old.oam_address;
+        self.palette = old.palette;
+        self.odd = old.odd;
+        self.picture = old.picture;
+        self.listens_at = NEVER;
+        self.update_colors(self.mask);
+    }
+
     /// What a board can know of it.
     #[inline(always)]
     pub fn view(&self) -> View {

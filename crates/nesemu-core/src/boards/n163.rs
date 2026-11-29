@@ -257,6 +257,11 @@ impl Board for N163 {
         self.cycles.end_frame(frame);
         self.waves.at = self.waves.at.saturating_sub(frame);
     }
+    fn reset(&mut self) {
+        self.cycles = Cycles::ON;
+        let Waves { memory, off, .. } = self.waves;
+        self.waves = Waves { memory, off, ..Waves::new() };
+    }
     fn state(&mut self, io: &mut StateIo) {
         self.memory.state(io);
         io.io(&mut self.names);

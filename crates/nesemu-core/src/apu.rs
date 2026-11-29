@@ -149,6 +149,18 @@ impl Apu {
         }
     }
 
+    /// Presses the reset button, and gives what `$4017` has, which the console writes again.
+    pub fn reset(&mut self) -> u8 {
+        let ctrl = self.ctrl;
+        let mut sound = std::mem::take(&mut self.sound);
+        sound.reset();
+        *self = Self { ctrl, sound, ..Self::new() };
+        if ctrl != 0 {
+            self.irq_at = NEVER;
+        }
+        ctrl
+    }
+
     /// What was last written to `$4017`, which a reset writes again.
     pub fn frame_counter(&self) -> u8 {
         self.ctrl

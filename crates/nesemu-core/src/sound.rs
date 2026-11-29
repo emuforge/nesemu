@@ -311,6 +311,13 @@ impl Sound {
         }
     }
 
+    /// Presses the reset button. Only the register of the triangle's linear counter stays.
+    pub fn reset(&mut self) {
+        let control = self.triangle.control;
+        *self = Self::new();
+        self.triangle.control = control;
+    }
+
     /// The samples since [`Sound::begin_frame`].
     pub fn samples(&self) -> &[i16] {
         &self.samples

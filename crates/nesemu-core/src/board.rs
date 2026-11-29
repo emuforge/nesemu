@@ -62,6 +62,11 @@ pub trait Board: Clone + Send + 'static {
     /// Starts counting from the next frame.
     #[inline(always)]
     fn end_frame(&mut self, _frame: Clock) {}
+    /// The reset button was pressed, and time starts again. Most boards cannot tell: their
+    /// registers and memory stay.
+    fn reset(&mut self) {
+        self.end_frame(Clock::MAX);
+    }
     /// Saves or loads what the board and its memory have. What cannot change is not in it.
     fn state(&mut self, io: &mut StateIo);
     /// The memory that a battery keeps, if there is any.

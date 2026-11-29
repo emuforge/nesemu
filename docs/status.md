@@ -40,8 +40,10 @@ in a standalone app. The base and its license are in `ATTRIBUTION.md`.
   When that differs from the save, the save is first copied beside itself
   (`saves/<id>.before-state-<n>.sav`, the last ten). `examples/states.rs` checks
   them on a person's games.
-- **Not started:** every other mapper, PAL and Dendy, the reset button, and the
-  shared interface for cores.
+- **The reset button** is in the core (`Nes::reset`), and memory stays. The app's
+  `Reset game` turns the console off and on.
+- **Not started:** every other mapper, PAL and Dendy, and the shared interface for
+  cores.
 
 ## Commandments not kept yet
 

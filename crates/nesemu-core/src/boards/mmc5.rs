@@ -81,6 +81,37 @@ struct Registers {
     next: Clock,
 }
 
+impl Registers {
+    /// The registers after power-on and after a reset.
+    fn new() -> Self {
+        Registers {
+            program_mode: 3,
+            pattern_mode: 0,
+            own_mode: 0,
+            factors: [0; 2],
+            programs: [0xff; 4],
+            unlocked: [false; 2],
+            low: None,
+            names: 0,
+            patterns_a: [0, 1, 2, 3, 4, 5, 6, 7],
+            patterns_b: [0, 1, 2, 3],
+            patterns_high: 0,
+            last_is_b: false,
+            fetch: NOTHING,
+            fill_tile: 0,
+            fill_colors: 0,
+            tile: 0,
+            split: Split { control: 0, tile: 0, inside: false, start: 0, bank: 0, x: 0, y: 0 },
+            irq: 0,
+            irq_line: 0,
+            count: BEFORE,
+            phase: BLANK,
+            line: 240,
+            next: 0,
+        }
+    }
+}
+
 /// The other picture, on one side of the screen.
 #[derive(Clone, Debug)]
 struct Split {
@@ -136,35 +167,10 @@ pub struct Mmc5 {
 impl Mmc5 {
     /// The board with this in it, as it is when it is turned on.
     pub fn new(cartridge: &Cartridge) -> Result<Self, LoadError> {
-        let r = Registers {
-            program_mode: 3,
-            pattern_mode: 0,
-            own_mode: 0,
-            factors: [0; 2],
-            programs: [0xff; 4],
-            unlocked: [false; 2],
-            low: None,
-            names: 0,
-            patterns_a: [0, 1, 2, 3, 4, 5, 6, 7],
-            patterns_b: [0, 1, 2, 3],
-            patterns_high: 0,
-            last_is_b: false,
-            fetch: NOTHING,
-            fill_tile: 0,
-            fill_colors: 0,
-            tile: 0,
-            split: Split { control: 0, tile: 0, inside: false, start: 0, bank: 0, x: 0, y: 0 },
-            irq: 0,
-            irq_line: 0,
-            count: BEFORE,
-            phase: BLANK,
-            line: 240,
-            next: 0,
-        };
         let mut board = Self {
             memory: Memory::new(cartridge)?,
             own: Box::new([0; 0x400]),
-            r,
+            r: Registers::new(),
             sources: [Source::Program; 4],
             view: View::default(),
         };
@@ -562,6 +568,11 @@ impl Board for Mmc5 {
     fn end_frame(&mut self, _frame: Clock) {
         self.r.next = 0;
         self.r.phase = BLANK;
+    }
+    fn reset(&mut self) {
+        self.r = Registers::new();
+        self.update_programs();
+        self.show_a();
     }
     fn state(&mut self, io: &mut StateIo) {
         self.memory.state(io);

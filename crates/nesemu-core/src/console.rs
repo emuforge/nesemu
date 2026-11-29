@@ -772,6 +772,22 @@ impl<B: Board> Console<B> {
         Self { cpu, machine }
     }
 
+    /// Presses the reset button, between two frames. The memory stays.
+    pub fn reset(&mut self) {
+        let Self { cpu, machine: m } = self;
+        cpu.reset(ppu::FRAME);
+        let frame_counter = m.apu.reset();
+        m.pads = [Pad::NEW; 2];
+        m.ports.reset();
+        m.ppu.reset();
+        m.latched_at = [0; 8];
+        m.read_buffer = 0;
+        m.data_read_at = 0;
+        m.sprite_dma = None;
+        m.board.reset();
+        cpu.boot(m, frame_counter);
+    }
+
     /// Runs one frame with these buttons held: A, B, select, start, up, down, left and right,
     /// from bit 0. Opposite directions at once are let go, as no controller can press them.
     pub fn run_frame(&mut self, input: impl Into<Input>) {
@@ -845,6 +861,8 @@ impl<B> Stateful for MachineState<'_, B> {
 pub trait Nes: Send {
     /// See [`Console::run_frame`].
     fn run_frame(&mut self, input: Input);
+    /// See [`Console::reset`].
+    fn reset(&mut self);
     /// Changes what is plugged in.
     fn plug_in(&mut self, controllers: Controllers);
     /// What is plugged in. At first, it is what the game's header says.
@@ -870,6 +888,9 @@ pub trait Nes: Send {
 impl<B: Board> Nes for Console<B> {
     fn run_frame(&mut self, input: Input) {
         Console::run_frame(self, input);
+    }
+    fn reset(&mut self) {
+        Console::reset(self);
     }
     fn plug_in(&mut self, controllers: Controllers) {
         if self.machine.ports.kind != controllers {
@@ -1171,6 +1192,29 @@ mod tests {
             console.run_frame([frame, 0]);
             new.run_frame([frame, 0].into());
             assert_eq!((console.ram(), console.sound()), (new.ram(), new.sound()));
+        }
+    }
+
+    #[test]
+    fn a_reset_keeps_memory_and_starts_every_game_again_and_it_can_be_saved_after_it() {
+        for (mapper, game) in games() {
+            let mut nes = load(&game, 0).unwrap();
+            nes.plug_in(Controllers::Four);
+            (0..40).for_each(|_| nes.run_frame([0, 0].into()));
+            let before = nes.ram()[0x11];
+            assert!(before > 1, "mapper {mapper} counts");
+            nes.reset();
+            assert_eq!(nes.ram()[0x11], before);
+            assert_eq!(nes.controllers(), Controllers::Four);
+            let mut again = load(&game, 0).unwrap();
+            again.plug_in(Controllers::Four);
+            again.load(&nes.save()).unwrap();
+            for _ in 0..5 {
+                nes.run_frame([0, 0].into());
+                again.run_frame([0, 0].into());
+                assert_eq!((nes.ram(), nes.sound()), (again.ram(), again.sound()), "{mapper}");
+            }
+            assert!(nes.ram()[0x11] > before, "mapper {mapper} goes on counting");
         }
     }
 
