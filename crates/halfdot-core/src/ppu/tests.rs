@@ -8,6 +8,9 @@ struct Plain {
 }
 
 impl Board for Plain {
+    fn program(&mut self, _: u16) -> u8 {
+        0
+    }
     fn pattern(&mut self, address: u16) -> u8 {
         if address & 0x0ff0 == 0x10 { 0xff } else { 0 }
     }

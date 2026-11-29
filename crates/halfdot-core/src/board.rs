@@ -1,10 +1,21 @@
-//! What a cartridge's board does for the PPU.
+//! Cartridges: the file's header, and the boards.
 
 use crate::cpu::{Clock, Wires};
+use std::fmt;
 
-/// A cartridge's board, as the PPU sees it. It is a type parameter of the console, so that each
-/// board gets code of its own with direct calls.
+/// A cartridge's board. It is a type parameter of the console, so that each board gets code of
+/// its own with direct calls.
 pub trait Board {
+    /// Reads the program, at `$8000-$FFFF`.
+    fn program(&mut self, address: u16) -> u8;
+    /// Reads `$4020-$7FFF`, or nothing when nothing answers there.
+    #[inline(always)]
+    fn read(&mut self, _wires: &mut Wires, _address: u16) -> Option<u8> {
+        None
+    }
+    /// Writes to `$4020-$FFFF`.
+    #[inline(always)]
+    fn write(&mut self, _wires: &mut Wires, _address: u16, _data: u8) {}
     /// Reads pattern memory, at `$0000-$1FFF`.
     fn pattern(&mut self, address: u16) -> u8;
     /// Writes pattern memory, if it can be written.
@@ -22,4 +33,199 @@ pub trait Board {
     /// Dot 320 of a line that is drawn, and of the one before the first.
     #[inline(always)]
     fn sprites_end(&mut self, _wires: &mut Wires) {}
+}
+
+/// Why a game cannot be used.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LoadError {
+    /// The file has no iNES or NES 2.0 header.
+    NotACartridge,
+    /// The file is shorter than its header says.
+    TooShort,
+    /// The cartridge's board is not emulated yet.
+    Mapper(u16),
+    /// The cartridge has an amount of memory that its board cannot have.
+    Size,
+}
+
+impl fmt::Display for LoadError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotACartridge => write!(f, "This is not an NES game (it has no iNES header)."),
+            Self::TooShort => write!(f, "This game's file is incomplete."),
+            Self::Mapper(n) => write!(f, "This game's cartridge (mapper {n}) does not work yet."),
+            Self::Size => write!(f, "This game's cartridge has an unexpected amount of memory."),
+        }
+    }
+}
+
+impl std::error::Error for LoadError {}
+
+/// What is in a game's file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Cartridge {
+    /// The number of its kind of board.
+    pub mapper: u16,
+    /// Whether the two name tables are side by side, and not one above the other.
+    pub side_by_side: bool,
+    /// The program.
+    pub program: Vec<u8>,
+    /// The patterns. A cartridge without any has memory for them.
+    pub patterns: Vec<u8>,
+}
+
+impl Cartridge {
+    /// Reads a file with an iNES or NES 2.0 header.
+    pub fn read(file: &[u8]) -> Result<Self, LoadError> {
+        let (header, rest) = file.split_at_checked(16).ok_or(LoadError::NotACartridge)?;
+        if !header.starts_with(b"NES\x1a") {
+            return Err(LoadError::NotACartridge);
+        }
+        let new = header[7] & 0x0c == 0x08;
+        let mut mapper = u16::from(header[6] >> 4 | header[7] & 0xf0);
+        if new {
+            mapper |= u16::from(header[8] & 0x0f) << 8;
+            // Sizes of this kind are so large that no board here has them.
+            if header[9] != 0 {
+                return Err(LoadError::Size);
+            }
+        }
+        let rest = if header[6] & 4 != 0 { rest.get(512..).unwrap_or(&[]) } else { rest };
+        let (program, rest) =
+            rest.split_at_checked(usize::from(header[4]) * 0x4000).ok_or(LoadError::TooShort)?;
+        let patterns = rest.get(..usize::from(header[5]) * 0x2000).ok_or(LoadError::TooShort)?;
+        Ok(Self {
+            mapper,
+            side_by_side: header[6] & 1 != 0,
+            program: program.to_vec(),
+            patterns: patterns.to_vec(),
+        })
+    }
+}
+
+/// NROM, mapper 0: 16 or 32 KiB of program, and 8 KiB of patterns.
+#[derive(Clone, Debug)]
+pub struct Nrom {
+    program: Box<[u8; 0x8000]>,
+    patterns: Box<[u8; 0x2000]>,
+    patterns_are_ram: bool,
+    names: Box<[u8; 0x800]>,
+    /// Which bit of a name table's address chooses between the two.
+    name_bit: u32,
+}
+
+impl Nrom {
+    /// The board with this in it.
+    pub fn new(cartridge: &Cartridge) -> Result<Self, LoadError> {
+        let mut program = Box::new([0; 0x8000]);
+        match cartridge.program.len() {
+            0x4000 | 0x8000 => {
+                for half in program.chunks_exact_mut(cartridge.program.len()) {
+                    half.copy_from_slice(&cartridge.program);
+                }
+            }
+            _ => return Err(LoadError::Size),
+        }
+        let mut patterns = Box::new([0; 0x2000]);
+        match cartridge.patterns.len() {
+            0 => {}
+            0x2000 => patterns.copy_from_slice(&cartridge.patterns),
+            _ => return Err(LoadError::Size),
+        }
+        Ok(Self {
+            program,
+            patterns,
+            patterns_are_ram: cartridge.patterns.is_empty(),
+            names: Box::new([0; 0x800]),
+            name_bit: if cartridge.side_by_side { 10 } else { 11 },
+        })
+    }
+
+    #[inline(always)]
+    fn name_at(&self, address: u16) -> usize {
+        usize::from(address & 0x3ff | (address >> self.name_bit & 1) << 10)
+    }
+}
+
+impl Board for Nrom {
+    #[inline(always)]
+    fn program(&mut self, address: u16) -> u8 {
+        self.program[usize::from(address & 0x7fff)]
+    }
+    #[inline(always)]
+    fn pattern(&mut self, address: u16) -> u8 {
+        self.patterns[usize::from(address & 0x1fff)]
+    }
+    fn write_pattern(&mut self, address: u16, data: u8) {
+        if self.patterns_are_ram {
+            self.patterns[usize::from(address & 0x1fff)] = data;
+        }
+    }
+    #[inline(always)]
+    fn name(&mut self, address: u16) -> u8 {
+        self.names[self.name_at(address)]
+    }
+    fn write_name(&mut self, address: u16, data: u8) {
+        let at = self.name_at(address);
+        self.names[at] = data;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file(program: u8, patterns: u8, flags: [u8; 2]) -> Vec<u8> {
+        let mut file = vec![b'N', b'E', b'S', 0x1a, program, patterns, flags[0], flags[1]];
+        file.resize(16 + usize::from(program) * 0x4000 + usize::from(patterns) * 0x2000, 0x11);
+        file[8..16].fill(0);
+        file
+    }
+
+    #[test]
+    fn a_header_names_the_mapper_in_both_formats() {
+        assert_eq!(Cartridge::read(&file(1, 1, [0x10, 0x40])).map(|c| c.mapper), Ok(0x41));
+        let mut new = file(1, 1, [0x10, 0x48]);
+        new[8] = 2;
+        assert_eq!(Cartridge::read(&new).map(|c| c.mapper), Ok(0x241));
+    }
+
+    #[test]
+    fn files_that_are_not_whole_games_are_errors_and_not_panics() {
+        let whole = file(2, 1, [4, 0]);
+        for length in 0..40 {
+            assert!(Cartridge::read(&whole[..length]).is_err());
+        }
+        assert_eq!(Cartridge::read(&whole), Err(LoadError::TooShort), "its trainer is missing");
+        assert_eq!(Cartridge::read(&[0; 100]), Err(LoadError::NotACartridge));
+    }
+
+    #[test]
+    fn a_small_program_is_there_twice() {
+        let mut cartridge = Cartridge::read(&file(1, 1, [0, 0])).unwrap();
+        cartridge.program[5] = 0x99;
+        let mut board = Nrom::new(&cartridge).unwrap();
+        assert_eq!((board.program(0x8005), board.program(0xc005)), (0x99, 0x99));
+    }
+
+    #[test]
+    fn name_tables_are_where_the_cartridge_puts_them() {
+        for (side_by_side, same) in [(true, 0x800), (false, 0x400)] {
+            let cartridge = Cartridge::read(&file(1, 1, [u8::from(side_by_side), 0])).unwrap();
+            let mut board = Nrom::new(&cartridge).unwrap();
+            board.write_name(0x2003, 7);
+            assert_eq!(board.name(0x2003 + same), 7);
+            assert_eq!(board.name(0x2003 + (0xc00 - same)), 0);
+        }
+    }
+
+    #[test]
+    fn patterns_can_be_written_only_if_they_are_memory() {
+        for (patterns, read) in [(1, 0x11), (0, 5)] {
+            let mut board =
+                Nrom::new(&Cartridge::read(&file(1, patterns, [0, 0])).unwrap()).unwrap();
+            board.write_pattern(0x10, 5);
+            assert_eq!(board.pattern(0x10), read);
+        }
+    }
 }

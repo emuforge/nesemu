@@ -7,7 +7,9 @@
 //! same output on every machine.
 #![forbid(unsafe_code)]
 
+pub mod apu;
 pub mod board;
+pub mod console;
 pub mod cpu;
 pub mod ppu;
 

@@ -1,0 +1,412 @@
+//! The 2A03's sound unit, as far as a program can tell: lengths, the frame counter, the delta
+//! modulation channel and its DMA's schedule. It makes no sound yet.
+//!
+//! Ported from Nestopia's `NstApu.cpp` and `NstApu.hpp` (`ATTRIBUTION.md`). The DMA itself reads
+//! memory, so it is with the console.
+
+use crate::cpu::{CYCLE, Clock, IrqSource, NEVER, Wires};
+
+/// When the frame's interrupt comes after `$4017` is written. It is there for three cycles.
+const FRAME_IRQ: Clock = 29830 * CYCLE;
+/// The steps of the frame counter, with four and with five steps.
+const STEPS: [[Clock; 4]; 2] = [
+    [7458 * CYCLE, 7456 * CYCLE, 7458 * CYCLE, 7458 * CYCLE],
+    [7458 * CYCLE, 7456 * CYCLE, 7458 * CYCLE, (7458 + 7452) * CYCLE],
+];
+/// Cycles for each bit the delta modulation channel plays.
+const RATES: [Clock; 16] =
+    [428, 380, 340, 320, 286, 254, 226, 214, 190, 160, 142, 128, 106, 84, 72, 54];
+const LENGTHS: [u8; 32] = [
+    10, 254, 20, 2, 40, 4, 80, 6, 160, 8, 60, 10, 14, 12, 26, 14, 12, 16, 24, 18, 48, 20, 96, 22,
+    192, 24, 72, 26, 16, 28, 32, 30,
+];
+
+/// `$4017`: the frame counter's interrupt is off.
+const NO_FRAME_IRQ: u8 = 0x40;
+/// `$4017`: the frame counter has five steps.
+const FIVE_STEPS: u8 = 0x80;
+/// `$4010`: the sample starts again at its end.
+const LOOP: u8 = 0x40;
+/// `$4010`: the sample's end is an interrupt.
+const IRQ: u8 = 0x80;
+
+/// What makes a channel stop by itself.
+#[derive(Clone, Copy, Debug, Default)]
+struct Length {
+    enabled: bool,
+    halted: bool,
+    count: u8,
+}
+
+impl Length {
+    fn enable(&mut self, on: bool) {
+        self.enabled = on;
+        if !on {
+            self.count = 0;
+        }
+    }
+
+    /// A load in the same moment as the counter's own step is lost, unless it is at zero.
+    fn load(&mut self, data: u8, apart: bool) {
+        if apart || self.count == 0 {
+            self.count = if self.enabled { LENGTHS[usize::from(data >> 3)] } else { 0 };
+        }
+    }
+
+    fn step(&mut self) {
+        if !self.halted {
+            self.count = self.count.saturating_sub(1);
+        }
+    }
+}
+
+/// The delta modulation channel.
+#[derive(Clone, Debug)]
+pub struct Dmc {
+    ctrl: u8,
+    rate: Clock,
+    start: u16,
+    length: u16,
+    /// The level it plays.
+    pub level: u8,
+    /// Where the next byte is read.
+    pub address: u16,
+    /// How many bytes are left.
+    pub left: u16,
+    /// The byte that was read and not yet played.
+    pub byte: Option<u8>,
+    playing: Option<u8>,
+    bits: u8,
+    /// When the first read after `$4015` was written is due, less two cycles. Zero is never.
+    pub load_at: Clock,
+    loaded_at: Clock,
+    /// When a DMA starts that is given up a cycle later. Zero is never.
+    abort_at: Clock,
+    /// When the channel is on after `$4015` was written. Zero is never.
+    pub enabled_at: Clock,
+}
+
+/// The sound unit.
+#[derive(Clone, Debug)]
+pub struct Apu {
+    ctrl: u8,
+    step_at: Clock,
+    step: usize,
+    irq_at: Clock,
+    irq_repeat: u32,
+    /// Until when `$4015` still shows the interrupt that a read has cleared.
+    irq_shown_until: Clock,
+    /// Until when `$4015` shows an interrupt that is off.
+    phantom_until: Clock,
+    /// The two pulse channels, the triangle and the noise.
+    lengths: [Length; 4],
+    /// When the delta modulation channel next plays a bit.
+    pub dmc_at: Clock,
+    /// The delta modulation channel.
+    pub dmc: Dmc,
+}
+
+impl Default for Apu {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Apu {
+    /// A sound unit that was just turned on.
+    pub fn new() -> Self {
+        Self {
+            ctrl: 0,
+            step_at: FRAME_IRQ,
+            step: 0,
+            irq_at: FRAME_IRQ - CYCLE,
+            irq_repeat: 0,
+            irq_shown_until: 0,
+            phantom_until: 0,
+            lengths: [Length::default(); 4],
+            dmc_at: RATES[0] * CYCLE,
+            dmc: Dmc {
+                ctrl: 0,
+                rate: RATES[0] * CYCLE,
+                start: 0xc000,
+                length: 1,
+                level: 0,
+                address: 0xc000,
+                left: 0,
+                byte: None,
+                playing: None,
+                bits: 0,
+                load_at: 0,
+                loaded_at: 0,
+                abort_at: 0,
+                enabled_at: 0,
+            },
+        }
+    }
+
+    /// What was last written to `$4017`, which a reset writes again.
+    pub fn frame_counter(&self) -> u8 {
+        self.ctrl
+    }
+
+    /// Whether DMA can only write in this cycle. The delta modulation channel's clock always
+    /// falls on such a cycle, and so tells one kind from the other.
+    pub fn is_put_cycle(&self, at: Clock) -> bool {
+        (self.dmc_at.abs_diff(at) / CYCLE) & 1 == 0
+    }
+
+    /// Steps the frame counter up to this moment, without it.
+    pub fn run_to(&mut self, at: Clock) {
+        while self.step_at < at {
+            self.step_lengths(self.step & 1 != 0);
+            self.step = (self.step + 1) & 3;
+            self.step_at += STEPS[usize::from(self.ctrl >> 7)][self.step];
+        }
+    }
+
+    fn step_lengths(&mut self, half: bool) {
+        if half {
+            self.lengths.iter_mut().for_each(Length::step);
+        }
+    }
+
+    /// Whether the frame's interrupt is due.
+    pub fn is_irq_due(&self, now: Clock) -> bool {
+        self.irq_at <= now
+    }
+
+    /// Raises the frame's interrupt. With it off, `$4015` still shows it for two cycles.
+    pub fn raise_irq(&mut self, wires: &mut Wires, now: Clock) {
+        if self.ctrl & NO_FRAME_IRQ != 0 {
+            if self.irq_repeat.is_multiple_of(3) {
+                self.phantom_until = self.irq_at + 2 * CYCLE;
+            }
+        } else {
+            wires.irq(IrqSource::Frame, self.irq_at);
+        }
+        loop {
+            let last_of_three = self.irq_repeat % 3 == 2;
+            self.irq_at += if last_of_three { FRAME_IRQ - 2 * CYCLE } else { CYCLE };
+            self.irq_repeat += 1;
+            if self.irq_at > now {
+                break;
+            }
+        }
+    }
+
+    /// When something here next needs the processor to look.
+    pub fn next(&self) -> Clock {
+        let mut next = (self.dmc_at + 2 * CYCLE).min(self.irq_at);
+        for at in [self.dmc.load_at, self.dmc.abort_at] {
+            if at != 0 {
+                next = next.min(at + 2 * CYCLE);
+            }
+        }
+        next
+    }
+
+    /// Writes `$4000-$4013`. DMA that was due is done.
+    pub fn write(&mut self, wires: &mut Wires, address: u16, data: u8) {
+        let now = wires.now;
+        let channel = usize::from(address >> 2 & 3);
+        match address {
+            0x4000 | 0x4004 | 0x400c => {
+                self.run_to(now + 1);
+                self.lengths[channel].halted = data & 0x20 != 0;
+            }
+            0x4008 => {
+                self.run_to(now);
+                self.lengths[channel].halted = data & 0x80 != 0;
+            }
+            0x4003 | 0x4007 | 0x400b | 0x400f => {
+                let apart = self.step_at != now;
+                self.run_to(now + 1);
+                self.lengths[channel].load(data, apart);
+            }
+            0x4010 => {
+                self.dmc.ctrl = data;
+                self.dmc.rate = RATES[usize::from(data & 0x0f)] * CYCLE;
+                if data & IRQ == 0 {
+                    wires.clear_irq(IrqSource::Dmc);
+                }
+            }
+            0x4011 => {
+                self.run_to(now);
+                self.dmc.level = data & 0x7f;
+            }
+            0x4012 => self.dmc.start = 0xc000 | u16::from(data) << 6,
+            0x4013 => self.dmc.length = (u16::from(data) << 4) + 1,
+            _ => self.run_to(now),
+        }
+    }
+
+    /// Writes `$4015`. DMA that is due by the next cycle is done.
+    pub fn write_enables(&mut self, wires: &mut Wires, data: u8) {
+        self.run_to(wires.now);
+        for (i, length) in self.lengths.iter_mut().enumerate() {
+            length.enable(data >> i & 1 != 0);
+        }
+        wires.clear_irq(IrqSource::Dmc);
+        let soon = wires.now + CYCLE;
+        let dmc = &mut self.dmc;
+        if data & 0x10 == 0 {
+            // A DMA that has started to halt the processor still takes a cycle.
+            let halting = if dmc.load_at != 0 {
+                dmc.load_at <= soon
+            } else {
+                dmc.bits == 0 && dmc.byte.is_some() && dmc.left != 0 && self.dmc_at <= soon
+            };
+            if halting {
+                wires.steal(CYCLE);
+            }
+            dmc.left = 0;
+            dmc.load_at = 0;
+            dmc.abort_at = 0;
+        } else if dmc.left == 0 {
+            dmc.left = dmc.length;
+            dmc.address = dmc.start;
+            dmc.enabled_at = wires.now + 3 * CYCLE;
+            if dmc.byte.is_none() {
+                // The first read halts the processor three cycles after a write in a put cycle,
+                // and four after one in a get cycle.
+                let delay = if self.is_put_cycle(wires.now) { 1 } else { 2 };
+                self.dmc.load_at = wires.now + delay * CYCLE;
+                wires.wake_at(self.dmc.load_at + 2 * CYCLE);
+            }
+        }
+    }
+
+    /// Reads `$4015`. DMA that was due is done.
+    pub fn read_status(&mut self, wires: &mut Wires) -> u8 {
+        let now = wires.now;
+        if self.is_irq_due(now) {
+            self.raise_irq(wires, now);
+        }
+        self.run_to(now);
+        let mut status = wires.irq_low() & 0xc0;
+        wires.clear_irq(IrqSource::Frame);
+        // It is cleared when a get cycle starts, so a read in one is followed by one more that
+        // still sees it.
+        let frame = IrqSource::Frame as u8;
+        if status & frame != 0 {
+            self.irq_shown_until = if self.is_put_cycle(now) { 0 } else { now + 2 * CYCLE };
+        } else if now < self.irq_shown_until {
+            status |= frame;
+            self.irq_shown_until = 0;
+        } else if now < self.phantom_until {
+            status |= frame;
+        }
+        for (i, length) in self.lengths.iter().enumerate() {
+            status |= u8::from(length.count != 0) << i;
+        }
+        status | u8::from(self.dmc.left != 0) << 4 | wires.internal_bus & 0x20
+    }
+
+    /// Writes `$4017`. DMA that was due is done.
+    pub fn write_frame_counter(&mut self, wires: &mut Wires, data: u8) {
+        let mut at = wires.now;
+        if !wires.total().is_multiple_of(2 * u64::from(CYCLE)) {
+            at += CYCLE;
+        }
+        self.run_to(at);
+        if self.is_irq_due(at) {
+            self.raise_irq(wires, at);
+        }
+        at += CYCLE;
+        self.ctrl = data & (NO_FRAME_IRQ | FIVE_STEPS);
+        self.step_at = at + STEPS[usize::from(data >> 7)][0];
+        self.step = 0;
+        self.irq_repeat = 0;
+        if data & NO_FRAME_IRQ != 0 {
+            wires.clear_irq(IrqSource::Frame);
+        }
+        if data & FIVE_STEPS != 0 {
+            self.irq_at = NEVER;
+            self.step_lengths(true);
+        } else {
+            self.irq_at = at + FRAME_IRQ;
+        }
+    }
+
+    /// Plays a bit. It says when that was if it took the last bit and left a byte to be read.
+    pub fn play_bit(&mut self) -> Option<Clock> {
+        let at = self.dmc_at;
+        self.dmc_at += self.dmc.rate;
+        let dmc = &mut self.dmc;
+        if let Some(byte) = &mut dmc.playing {
+            let level = dmc.level.wrapping_add((*byte & 1) << 2).wrapping_sub(2);
+            *byte >>= 1;
+            if level <= 0x7f {
+                dmc.level = level;
+            }
+        }
+        if dmc.bits != 0 {
+            dmc.bits -= 1;
+            return None;
+        }
+        dmc.bits = 7;
+        dmc.playing = dmc.byte.take();
+        (dmc.playing.is_some() && dmc.left != 0).then_some(at)
+    }
+
+    /// Takes a byte that DMA read at `at`.
+    pub fn take_byte(&mut self, wires: &mut Wires, byte: u8, at: Clock) {
+        let dmc = &mut self.dmc;
+        dmc.address = 0x8000 | dmc.address.wrapping_add(1);
+        dmc.byte = Some(byte);
+        dmc.left -= 1;
+        if dmc.left == 0 {
+            if dmc.ctrl & LOOP != 0 {
+                dmc.address = dmc.start;
+                dmc.left = dmc.length;
+            } else if dmc.ctrl & IRQ != 0 {
+                wires.irq(IrqSource::Dmc, at);
+            }
+        }
+    }
+
+    /// The first read is done. If it was also the last, and the shifter runs out just then, the
+    /// chip starts another DMA and gives it up a cycle later.
+    pub fn first_byte_read(&mut self, wires: &mut Wires, load_at: Clock) {
+        let dmc = &mut self.dmc;
+        dmc.loaded_at = load_at + 4 * CYCLE;
+        if dmc.left == 0
+            && dmc.ctrl & LOOP == 0
+            && dmc.bits == 0
+            && (dmc.loaded_at..dmc.loaded_at + 2 * CYCLE).contains(&self.dmc_at)
+        {
+            dmc.abort_at = self.dmc_at;
+            wires.wake_at(dmc.abort_at + CYCLE);
+        }
+    }
+
+    /// Takes the cycle of a DMA that was given up, unless the processor was writing.
+    pub fn run_abort(&mut self, wires: &mut Wires) {
+        let at = self.dmc.abort_at;
+        if at != 0 && at + CYCLE <= wires.now {
+            self.dmc.abort_at = 0;
+            if !wires.is_write_cycle(at) {
+                wires.steal(CYCLE);
+            }
+        }
+    }
+
+    /// Starts counting from the next frame. Everything that was due in this one is done.
+    pub fn end_frame(&mut self, frame: Clock) {
+        self.dmc_at -= frame;
+        self.step_at -= frame;
+        if self.irq_at != NEVER {
+            self.irq_at -= frame;
+        }
+        for at in [
+            &mut self.irq_shown_until,
+            &mut self.phantom_until,
+            &mut self.dmc.load_at,
+            &mut self.dmc.loaded_at,
+            &mut self.dmc.abort_at,
+            &mut self.dmc.enabled_at,
+        ] {
+            *at = at.saturating_sub(frame);
+        }
+    }
+}

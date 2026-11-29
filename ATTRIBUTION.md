@@ -21,9 +21,14 @@ research that this emulator rests on.
 - **What is ported:**
   - the processor (`crates/halfdot-core/src/cpu.rs`), from
     `source/core/NstCpu.cpp` and `NstCpu.hpp`;
-  - the picture, for NTSC and without the processor's registers
-    (`crates/halfdot-core/src/ppu.rs`), from `source/core/NstPpu.cpp` and
-    `NstPpu.hpp`.
+  - the picture, for NTSC (`crates/halfdot-core/src/ppu.rs`, and its registers
+    in `console.rs`), from `source/core/NstPpu.cpp` and `NstPpu.hpp`;
+  - the sound unit's timing and DMA, for NTSC and without its sound
+    (`crates/halfdot-core/src/apu.rs` and `console.rs`), from
+    `source/core/NstApu.cpp` and `NstApu.hpp`;
+  - the controllers, frames and reads of nothing
+    (`crates/halfdot-core/src/console.rs`), from `source/core/NstMachine.cpp`,
+    `source/core/input/NstInpPad.cpp` and `source/core/board/NstBoard.cpp`.
 
 Its license is in `licenses/nestopia-COPYING`.
 

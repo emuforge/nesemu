@@ -2,12 +2,18 @@
 
 What works today, and what does not. `ROADMAP.md` says what comes next.
 
-No game runs yet. The base and its license are in `ATTRIBUTION.md`.
+It runs games with mapper 0 (NROM), as a library and without sound. Nobody has
+played one. There is no front end. The base and its license are in
+`ATTRIBUTION.md`.
 
-- **Processor:** ported, with all 256 instructions, interrupts and the base's
-  timing of each access. Its own tests pass. It has not been compared with the
-  base's traces, nor run with a test program.
-- **Picture:** the exact version is ported for NTSC, one dot at a time. Its own
-  tests pass. It has not been compared with the base. The registers are not
-  there yet, and neither is the fast version.
-- **Sound, DMA, cartridges and input:** not started.
+- **Accuracy:** all 147 tests of AccuracyCoin (commit `fa5e1346`) pass, as they
+  do on the base. They use mapper 0 and NTSC only. The run is not in CI yet.
+- **Processor:** all 256 instructions, interrupts, and the base's timing of each
+  access.
+- **Picture:** the exact version, one dot at a time, with its registers, for
+  NTSC. There is no fast version.
+- **Sound:** what programs can tell of it, with sample DMA and its conflicts. It
+  makes no sound.
+- **Controllers:** two standard ones.
+- **Not started:** every other mapper, PAL and Dendy, the reset button,
+  savestates, other controllers, and the shared interface for cores.
