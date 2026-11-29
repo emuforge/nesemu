@@ -1,7 +1,8 @@
-//! Boards that count the processor's cycles, and can interrupt: mappers 18 and 69.
+//! Boards that count the processor's cycles, and can interrupt: mappers 18, 65, 67 and 69.
+//! Konami's are in `konami.rs`.
 //!
-//! Ported from Nestopia's `NstBoardJalecoSs88006`, `NstBoardSunsoftFme7` and `NstTimer.hpp`
-//! (`ATTRIBUTION.md`).
+//! Ported from Nestopia's `NstBoardJalecoSs88006`, `NstBoardIremH3001`, `NstBoardSunsoft3`,
+//! `NstBoardSunsoftFme7` and `NstTimer.hpp` (`ATTRIBUTION.md`).
 
 use super::{HORIZONTAL, Mapper, Memory, Names, VERTICAL};
 use crate::cpu::{Clock, IrqSource, Wires};
@@ -14,11 +15,13 @@ const SETUP: Clock = 2;
 #[derive(Clone, Copy, Debug)]
 pub struct Cycles {
     next: Clock,
-    on: bool,
+    /// Whether they count for anything.
+    pub on: bool,
 }
 
 impl Cycles {
-    const NEW: Self = Self { next: 0, on: false };
+    /// A counter that is off.
+    pub const NEW: Self = Self { next: 0, on: false };
     /// A counter that is always on.
     pub const ON: Self = Self { next: 0, on: true };
 
@@ -41,7 +44,7 @@ impl Cycles {
 forge_state::state_fields!(Cycles { next, on });
 
 /// One name table, or two, as a chip's two bits choose them. The chips differ in the first two.
-fn names(data: u8, first: [Names; 2]) -> Names {
+pub fn names(data: u8, first: [Names; 2]) -> Names {
     match data & 3 {
         i @ 0..2 => first[usize::from(i)],
         i => [i - 2; 4],
@@ -176,7 +179,7 @@ impl Ss88006 {
 }
 
 /// Changes the low or the high half of a register.
-fn set_half(register: &mut u8, high: bool, data: u8) {
+pub fn set_half(register: &mut u8, high: bool, data: u8) {
     *register = if high { *register & 0x0f | data << 4 } else { *register & 0xf0 | data & 0x0f };
 }
 
@@ -257,6 +260,148 @@ impl Mapper for Ss88006 {
 
 forge_state::state_fields!(Ss88006 { programs, patterns, latch, count, mask, cycles });
 
+/// Counts down to 0 once, as Sunsoft-3 and H3001 do, and says whether it just got there.
+fn down_to_0(count: &mut u16, enabled: &mut bool) -> bool {
+    if !*enabled || *count == 0 {
+        return false;
+    }
+    *count -= 1;
+    *enabled = *count != 0;
+    !*enabled
+}
+
+/// Sunsoft-3, mapper 67.
+#[derive(Clone, Copy, Debug)]
+pub struct Sunsoft3 {
+    count: u16,
+    enabled: bool,
+    /// Whether the low half of the count is written next.
+    second: bool,
+    cycles: Cycles,
+}
+
+impl Sunsoft3 {
+    /// The chip when it is turned on.
+    pub const NEW: Self = Self { count: 0, enabled: false, second: false, cycles: Cycles::ON };
+}
+
+impl Mapper for Sunsoft3 {
+    const COUNTS: bool = true;
+
+    fn power_on(&mut self, memory: &mut Memory) {
+        memory.name_banks = VERTICAL;
+    }
+    fn before_write(&self, _now: Clock, address: u16, _data: u8) -> Option<Clock> {
+        match address & 0xf800 {
+            0x8800 | 0x9800 | 0xa800 | 0xb800 => Some(0),
+            0xe800 => Some(1),
+            _ => None,
+        }
+    }
+    fn write(&mut self, memory: &mut Memory, wires: &mut Wires, address: u16, data: u8) {
+        match address & 0xf800 {
+            at @ (0x8800 | 0x9800 | 0xa800 | 0xb800) => {
+                memory.map_patterns(usize::from(at >> 12 & 3) * 2, 2, data.into());
+            }
+            0xc000 | 0xc800 => {
+                self.count_cycles(wires);
+                self.second = !self.second;
+                self.count = if self.second {
+                    self.count & 0x00ff | u16::from(data) << 8
+                } else {
+                    self.count & 0xff00 | u16::from(data)
+                };
+            }
+            0xd800 => {
+                self.count_cycles(wires);
+                self.second = false;
+                self.enabled = data & 0x10 != 0;
+                wires.clear_irq(IrqSource::Cartridge);
+            }
+            0xe800 => memory.name_banks = names(data, [VERTICAL, HORIZONTAL]),
+            0xf800 => memory.map_program(0, 2, data.into()),
+            _ => {}
+        }
+    }
+    fn count_cycles(&mut self, wires: &mut Wires) {
+        let Self { count, enabled, cycles, .. } = self;
+        cycles.run(wires, || {
+            let over = down_to_0(count, enabled);
+            if over {
+                *count = 0xffff;
+            }
+            over
+        });
+    }
+    fn end_frame(&mut self, frame: Clock) {
+        self.cycles.end_frame(frame);
+    }
+    fn state(&mut self, io: &mut StateIo) {
+        Stateful::state(self, io);
+    }
+}
+
+forge_state::state_fields!(Sunsoft3 { count, enabled, second, cycles });
+
+/// H3001, mapper 65.
+#[derive(Clone, Copy, Debug)]
+pub struct H3001 {
+    latch: u16,
+    count: u16,
+    enabled: bool,
+    cycles: Cycles,
+}
+
+impl H3001 {
+    /// The chip when it is turned on.
+    pub const NEW: Self = Self { latch: 0, count: 0, enabled: false, cycles: Cycles::ON };
+}
+
+impl Mapper for H3001 {
+    const COUNTS: bool = true;
+
+    fn before_write(&self, _now: Clock, address: u16, _data: u8) -> Option<Clock> {
+        match address {
+            0x9001 => Some(1),
+            0xb000..0xb008 => Some(0),
+            _ => None,
+        }
+    }
+    fn write(&mut self, memory: &mut Memory, wires: &mut Wires, address: u16, data: u8) {
+        match address {
+            0x8000 | 0xa000 | 0xc000 => {
+                memory.map_program(usize::from(address >> 13 & 3), 1, data.into());
+            }
+            0x9001 => memory.name_banks = if data & 0x80 != 0 { HORIZONTAL } else { VERTICAL },
+            0x9003 | 0x9004 => {
+                self.count_cycles(wires);
+                if address == 0x9003 {
+                    self.enabled = data & 0x80 != 0;
+                } else {
+                    self.count = self.latch;
+                }
+                wires.clear_irq(IrqSource::Cartridge);
+            }
+            0x9005 => self.latch = self.latch & 0x00ff | u16::from(data) << 8,
+            0x9006 => self.latch = self.latch & 0xff00 | u16::from(data),
+            0xb000..0xb008 => memory.map_patterns(usize::from(address & 7), 1, data.into()),
+            _ => {}
+        }
+    }
+    fn count_cycles(&mut self, wires: &mut Wires) {
+        let Self { count, enabled, cycles, .. } = self;
+        cycles.run(wires, || down_to_0(count, enabled));
+    }
+    fn end_frame(&mut self, frame: Clock) {
+        self.cycles.end_frame(frame);
+    }
+    fn state(&mut self, io: &mut StateIo) {
+        Stateful::state(self, io);
+    }
+}
+
+forge_state::state_fields!(H3001 { latch, count, enabled, cycles });
+
 #[cfg(test)]
 mod tests {
     use super::super::tests::{cartridge, programs, wires};
@@ -335,5 +480,46 @@ mod tests {
             board.count_cycles(&mut w);
             assert_eq!(w.irq_low(), 0);
         }
+    }
+
+    /// How many cycles pass before it interrupts, if it does.
+    fn interrupts_in<M: Mapper>(board: &mut Banked<M>, w: &mut Wires) -> Option<Clock> {
+        (0..1000).find(|_| {
+            w.now += CYCLE;
+            board.count_cycles(w);
+            w.irq_low() != 0
+        })
+    }
+
+    #[test]
+    fn sunsoft3_takes_the_high_half_of_its_count_first_and_interrupts_once() {
+        let (mut board, mut w) = (Banked::new(&cartridge(16, 32), Sunsoft3::NEW).unwrap(), wires());
+        for (address, data) in [(0x9800, 5), (0xe800, 3), (0xf800, 2), (0xc000, 9)] {
+            board.write(&mut w, address, data);
+        }
+        for (address, data) in [(0xd800, 0), (0xc000, 0), (0xc000, 3), (0xd800, 0x10)] {
+            board.write(&mut w, address, data);
+        }
+        assert_eq!((board.program(0x8000), board.pattern(0x800)), (4, 10));
+        assert_eq!(board.memory.name_banks, [1; 4]);
+        assert_eq!(interrupts_in(&mut board, &mut w), Some(2));
+        board.write(&mut w, 0xd800, 0);
+        assert_eq!(interrupts_in(&mut board, &mut w), None);
+    }
+
+    #[test]
+    fn h3001_counts_down_from_its_latch_once() {
+        let (mut board, mut w) = (Banked::new(&cartridge(16, 32), H3001::NEW).unwrap(), wires());
+        for (address, data) in [(0xb005, 9), (0xc000, 3), (0x9001, 0x80), (0x9006, 3)] {
+            board.write(&mut w, address, data);
+        }
+        for (address, data) in [(0x9005, 0), (0x9004, 0), (0x9003, 0x80)] {
+            board.write(&mut w, address, data);
+        }
+        assert_eq!((board.program(0xc000), board.pattern(0x1400)), (3, 9));
+        assert_eq!(board.memory.name_banks, HORIZONTAL);
+        assert_eq!(interrupts_in(&mut board, &mut w), Some(2));
+        board.write(&mut w, 0x9003, 0x80);
+        assert_eq!(interrupts_in(&mut board, &mut w), None, "it is at 0 until it is loaded");
     }
 }

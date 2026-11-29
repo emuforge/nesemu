@@ -12,6 +12,7 @@ use forge_state::{StateIo, Stateful};
 
 pub mod banks;
 pub mod counters;
+pub mod konami;
 pub mod latches;
 pub mod mmc5;
 pub mod n163;
@@ -234,6 +235,14 @@ pub trait Mapper: Clone + Send + 'static {
     fn write_low(&mut self, memory: &mut Memory, _wires: &mut Wires, address: u16, data: u8) {
         memory.write_work(address, data);
     }
+    /// The processor is about to read this address of the program.
+    #[inline(always)]
+    fn program_read(&mut self, _memory: &mut Memory, _address: u16) {}
+    /// Where in the patterns this address of a name table is, if it is there.
+    #[inline(always)]
+    fn name_in_patterns(&self, _memory: &Memory, _address: u16) -> Option<usize> {
+        None
+    }
     /// The PPU has just read this address of pattern memory.
     #[inline(always)]
     fn pattern_read(&mut self, _memory: &mut Memory, _address: u16) {}
@@ -272,6 +281,7 @@ impl<M: Mapper> Board for Banked<M> {
 
     #[inline(always)]
     fn program(&mut self, address: u16) -> u8 {
+        self.mapper.program_read(&mut self.memory, address);
         let bank = self.memory.program_banks[usize::from(address >> 13 & 3)];
         self.memory.program[bank + usize::from(address & 0x1fff)]
     }
@@ -306,11 +316,16 @@ impl<M: Mapper> Board for Banked<M> {
     }
     #[inline(always)]
     fn name(&mut self, address: u16) -> u8 {
-        self.memory.names[self.memory.name_at(address)]
+        match self.mapper.name_in_patterns(&self.memory, address) {
+            Some(at) => self.memory.patterns[at],
+            None => self.memory.names[self.memory.name_at(address)],
+        }
     }
     fn write_name(&mut self, address: u16, data: u8) {
-        let at = self.memory.name_at(address);
-        self.memory.names[at] = data;
+        if self.mapper.name_in_patterns(&self.memory, address).is_none() {
+            let at = self.memory.name_at(address);
+            self.memory.names[at] = data;
+        }
     }
     #[inline(always)]
     fn address_changed(&mut self, wires: &mut Wires, address: u16, at: Clock) {

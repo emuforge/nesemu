@@ -9,8 +9,9 @@ use forge_state::{StateIo, Stateful};
 use crate::{
     apu::Apu,
     board::{Board, Cartridge, LoadError, Nrom, Pal},
-    boards::banks::{G101, Tc0190, Vrc1, X1005},
-    boards::counters::{Fme7, Ss88006},
+    boards::banks::{G101, Namco340, Sunsoft4, Tc0190, Vrc1, X1005},
+    boards::counters::{Fme7, H3001, Ss88006, Sunsoft3},
+    boards::konami::{Vrc3, Vrc24},
     boards::latches::Latch,
     boards::mmc5::Mmc5,
     boards::n163::N163,
@@ -1000,6 +1001,12 @@ pub fn load(file: &[u8], ram_fill: u8) -> Result<Box<dyn Nes>, LoadError> {
         }
         (18, _) => on(Banked::new(&c, Ss88006::NEW)?, made),
         (19, _) => on(N163::new(&c)?, made),
+        (22, _) => on(Banked::new(&c, Vrc24::VRC2A)?, made),
+        (23, 0 | 3) => on(Banked::new(&c, Vrc24::VRC2B)?, made),
+        (21 | 23 | 25, submapper) => {
+            let chip = Vrc24::<true>::of(c.mapper, submapper);
+            on(Banked::new(&c, chip.ok_or(LoadError::Mapper(c.mapper))?)?, made)
+        }
         (32, 1) => on(Banked::new(&c, G101::ONE_SCREEN)?, made),
         (32, _) => on(Banked::new(&c, G101::NEW)?, made),
         (33, _) => on(Banked::new(&c, Tc0190::<false>::NEW)?, made),
@@ -1008,8 +1015,13 @@ pub fn load(file: &[u8], ram_fill: u8) -> Result<Box<dyn Nes>, LoadError> {
         (37, _) => on(Banked::new(&c, Mmc3::ZZ)?, made),
         (47, _) => on(Banked::new(&c, Mmc3::QJ)?, made),
         (48, _) => on(Banked::new(&c, Tc0190::<true>::NEW)?, made),
+        (65, _) => on(Banked::new(&c, H3001::NEW)?, made),
         (66, _) => on(Banked::new(&c, Gxrom)?, made),
+        (67, _) => on(Banked::new(&c, Sunsoft3::NEW)?, made),
+        (68, 1) => on(Banked::new(&c, Sunsoft4::<true>::NEW)?, made),
+        (68, _) => on(Banked::new(&c, Sunsoft4::<false>::NEW)?, made),
         (69, _) => on(Banked::new(&c, Fme7::NEW)?, made),
+        (73, _) => on(Banked::new(&c, Vrc3::NEW)?, made),
         (75, _) => on(Banked::new(&c, Vrc1::NEW)?, made),
         (76, _) => on(Banked::new(&c, Dxrom::N3446)?, made),
         (80, _) => on(Banked::new(&c, X1005::NEW)?, made),
@@ -1019,6 +1031,8 @@ pub fn load(file: &[u8], ram_fill: u8) -> Result<Box<dyn Nes>, LoadError> {
         (154, _) => on(Banked::new(&c, Dxrom::N34XX)?, made),
         (88 | 206, _) => on(Banked::new(&c, Dxrom::NEW)?, made),
         (207, _) => on(Banked::new(&c, X1005::ONE_SCREEN)?, made),
+        (210, 1) => on(Banked::new(&c, Namco340::N175)?, made),
+        (210, _) => on(Banked::new(&c, Namco340::NEW)?, made),
         (n, submapper) => match Latch::of(n, submapper) {
             Some(latch) => on(Banked::new(&c, latch)?, made),
             None => return Err(LoadError::Mapper(n)),
@@ -1150,7 +1164,7 @@ mod tests {
         [
             0, 1, 2, 3, 4, 5, 7, 9, 13, 18, 19, 34, 47, 66, 69, 118, 119, 206, 10, 32, 33, 37, 48,
             70, 72, 75, 76, 77, 78, 80, 86, 87, 88, 89, 92, 93, 94, 95, 97, 140, 152, 154, 180,
-            184, 185, 207,
+            184, 185, 207, 21, 22, 23, 25, 65, 67, 68, 73, 210,
         ]
         .map(|mapper| (mapper, file(mapper)))
         .into()
@@ -1456,6 +1470,14 @@ mod tests {
                 154 => add!(Banked::new(&c, Dxrom::N34XX)),
                 88 | 206 => add!(Banked::new(&c, Dxrom::NEW)),
                 207 => add!(Banked::new(&c, X1005::ONE_SCREEN)),
+                22 => add!(Banked::new(&c, Vrc24::VRC2A)),
+                23 => add!(Banked::new(&c, Vrc24::VRC2B)),
+                21 | 25 => add!(Banked::new(&c, Vrc24::<true>::of(mapper.into(), 0).unwrap())),
+                65 => add!(Banked::new(&c, H3001::NEW)),
+                67 => add!(Banked::new(&c, Sunsoft3::NEW)),
+                68 => add!(Banked::new(&c, Sunsoft4::<false>::NEW)),
+                73 => add!(Banked::new(&c, Vrc3::NEW)),
+                210 => add!(Banked::new(&c, Namco340::NEW)),
                 n => add!(Banked::new(&c, Latch::of(n.into(), c.submapper).unwrap())),
             }
         }
@@ -1466,7 +1488,7 @@ mod tests {
         assert_eq!(shapes, RECORDED);
     }
 
-    const RECORDED: [(u8, u64); 47] = [
+    const RECORDED: [(u8, u64); 56] = [
         (0, 11869675149136531215),
         (1, 8488235150602102843),
         (2, 17063003863119921987),
@@ -1513,6 +1535,15 @@ mod tests {
         (184, 17063003863119921987),
         (185, 5490403243654688323),
         (207, 4820805218374038257),
+        (21, 6480214130817076526),
+        (22, 16947822503037553272),
+        (23, 2279632327279620984),
+        (25, 6480214130817076526),
+        (65, 10922451858409625435),
+        (67, 14371634735937042286),
+        (68, 14912382044450961868),
+        (73, 18298531447269044565),
+        (210, 17063003863119921987),
         (4, 4549470614421176727),
     ];
 }

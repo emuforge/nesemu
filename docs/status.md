@@ -3,9 +3,10 @@
 What works today, and what does not. `ROADMAP.md` says what comes next.
 
 It runs NTSC and PAL games with mappers 0, 1, 2, 3, 4, 5, 7, 9, 10, 13, 18, 19,
-32, 33, 34 (BNROM only), 37, 47, 48, 66, 69, 70, 72, 75, 76, 77, 78, 80, 86, 87,
-88, 89, 92, 93, 94, 95, 97, 118, 119, 140, 152, 154, 180, 184, 185 (when the
-header has its submapper), 206 and 207, with sound, as a library and in a
+21, 22, 23, 25, 32, 33, 34 (BNROM only), 37, 47, 48, 65, 66, 67, 68, 69, 70, 72,
+73, 75, 76, 77, 78, 80, 86, 87, 88, 89, 92, 93, 94, 95, 97, 118, 119, 140, 152,
+154, 180, 184, 185 (when the header has its submapper), 206, 207 and 210, with
+sound, as a library and in a
 standalone app. The base and its license are in `ATTRIBUTION.md`.
 
 - **Accuracy:** all 147 tests of AccuracyCoin (commit `fa5e1346`) pass, as they
@@ -30,8 +31,10 @@ standalone app. The base and its license are in `ATTRIBUTION.md`.
   so (submapper 2). The board, and how the name tables are arranged, are what the
   header says, even when it is wrong.
 - **More cartridges,** mostly Japanese: MMC4, ZZ (three games in one), G-101,
-  TC0190FMC with and without its counter of lines, VRC1, X1-005 with its memory,
-  Namco's 3425, 3433, 3443, 3446 and 3453, Irem's LROG017 and those of Holy Diver
+  TC0190FMC with and without its counter of lines, VRC1 to VRC4, X1-005 with its
+  memory, H3001, Sunsoft-3, Sunsoft-4 with the smaller cartridges that plug into
+  one, Namco's 175 and 340,
+  its 3425, 3433, 3443, 3446 and 3453, Irem's LROG017 and those of Holy Diver
   and Kaiketsu Yanchamaru, Jaleco's JF-11, JF-13, JF-14, JF-16, JF-17 and JF-19,
   Sunsoft-1 and Sunsoft-2, UN1ROM, UNROM M5, CNROM with protection, and others
   made of common chips. These start with the name tables that the base starts

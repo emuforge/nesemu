@@ -37,7 +37,10 @@ its problems here, and not to them.
     `NstBoardJalecoJf13`, `NstBoardJalecoJf16`, `NstBoardJalecoJf17`,
     `NstBoardJalecoJf19`, `NstBoardKonamiVrc1`, `NstBoardNihon`,
     `NstBoardSunsoft1`, `NstBoardSunsoft2`, `NstBoardTaitoTc0190fmc`,
-    `NstBoardTaitoTc0190fmcPal16r4` and `NstBoardTaitoX1005` in `source/core/board`, and
+    `NstBoardTaitoTc0190fmcPal16r4`, `NstBoardTaitoX1005`,
+    `NstBoardKonamiVrc2`, `NstBoardKonamiVrc3`, `NstBoardKonamiVrc4`,
+    `NstBoardIremH3001`, `NstBoardSunsoft3`, `NstBoardSunsoft4`,
+    `NstBoardSunsoftDcs`, `NstBoardNamcot175` and `NstBoardNamcot340` in `source/core/board`, and
     `source/core/NstTimer.hpp`;
   - the colours (`crates/nesemu-core/src/palette.rs`), from
     `source/core/NstVideoRenderer.cpp`;

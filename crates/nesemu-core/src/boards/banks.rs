@@ -1,9 +1,12 @@
-//! Chips that choose each bank with a register of its own: mappers 32, 33, 48, 75, 80 and 207.
+//! Chips that choose each bank with a register of its own: mappers 32, 33, 48, 68, 75,
+//! 80, 207 and 210.
 //!
 //! Ported from Nestopia's `NstBoardIremG101`, `NstBoardTaitoTc0190fmc`,
-//! `NstBoardTaitoTc0190fmcPal16r4`, `NstBoardKonamiVrc1` and `NstBoardTaitoX1005`
+//! `NstBoardTaitoTc0190fmcPal16r4`, `NstBoardKonamiVrc1`, `NstBoardSunsoft4`,
+//! `NstBoardSunsoftDcs`, `NstBoardNamcot175`, `NstBoardNamcot340` and `NstBoardTaitoX1005`
 //! (`ATTRIBUTION.md`).
 
+use super::counters::names;
 use super::{HORIZONTAL, Lines, Mapper, Memory, VERTICAL};
 use crate::cpu::{Clock, IrqSource, Wires};
 use forge_state::{StateIo, Stateful};
@@ -266,6 +269,153 @@ impl Mapper for X1005 {
 
 forge_state::state_fields!(X1005 { lock });
 
+/// Sunsoft-4, mapper 68. Name tables can be in the cartridge's patterns. With `DCS` it is the
+/// board of submapper 1, where a smaller cartridge is plugged in, whose program is there only for
+/// a while after it was asked for.
+#[derive(Clone, Copy, Debug)]
+pub struct Sunsoft4<const DCS: bool> {
+    control: u8,
+    names: [u8; 2],
+    /// The bank at `$8000` when it was last chosen. Those from 8 on are the smaller cartridge's.
+    bank: u8,
+    /// How many reads ago the smaller cartridge was asked for.
+    reads: u16,
+}
+
+/// After this many reads the smaller cartridge is gone.
+const DCS_READS: u16 = 1784;
+
+impl<const DCS: bool> Sunsoft4<DCS> {
+    /// The chip when it is turned on.
+    pub const NEW: Self = Self { control: 0, names: [0x80; 2], bank: 0, reads: DCS_READS };
+}
+
+impl<const DCS: bool> Mapper for Sunsoft4<DCS> {
+    fn power_on(&mut self, memory: &mut Memory) {
+        memory.name_banks = VERTICAL;
+        if DCS {
+            memory.map_program(2, 2, 7);
+        }
+    }
+    fn before_write(&self, _now: Clock, address: u16, _data: u8) -> Option<Clock> {
+        (address < 0xf000).then_some(0)
+    }
+    fn write(&mut self, memory: &mut Memory, _wires: &mut Wires, address: u16, data: u8) {
+        match address >> 12 {
+            page @ 8..=0xb => memory.map_patterns(usize::from(page & 3) * 2, 2, data.into()),
+            page @ 0xc..=0xd => self.names[usize::from(page & 1)] = data | 0x80,
+            0xe => {
+                self.control = data;
+                memory.name_banks = names(data, [VERTICAL, HORIZONTAL]);
+            }
+            _ if DCS => {
+                self.bank = data & 7 | !data & 8;
+                memory.map_program(0, 2, self.bank.into());
+            }
+            _ => memory.map_program(0, 2, data.into()),
+        }
+    }
+    fn write_low(&mut self, memory: &mut Memory, _wires: &mut Wires, address: u16, data: u8) {
+        if !DCS || address != 0x6000 {
+            memory.write_work(address, data);
+        } else if data == 0 {
+            self.reads = 0;
+            memory.map_program(0, 2, self.bank.into());
+        }
+    }
+    #[inline(always)]
+    fn program_read(&mut self, memory: &mut Memory, address: u16) {
+        if DCS && address < 0xc000 && self.bank & 8 != 0 && self.reads < DCS_READS {
+            self.reads += 1;
+            if self.reads == DCS_READS {
+                memory.map_program(0, 2, (self.bank & 7).into());
+            }
+        }
+    }
+    #[inline(always)]
+    fn name_in_patterns(&self, memory: &Memory, address: u16) -> Option<usize> {
+        (self.control & 0x10 != 0).then(|| {
+            let table = memory.name_banks[usize::from(address >> 10 & 3)];
+            let bank = usize::from(self.names[usize::from(table & 1)]);
+            (bank * 0x400 + usize::from(address & 0x3ff)) & (memory.patterns.len() - 1)
+        })
+    }
+    fn state(&mut self, io: &mut StateIo) {
+        io.io(&mut self.control);
+        io.io(&mut self.names);
+        if DCS {
+            io.io(&mut self.bank);
+            io.io(&mut self.reads);
+        }
+    }
+}
+
+/// Namco 340, mapper 210, and Namco 175, its submapper 1, which has memory and no register for
+/// its name tables.
+#[derive(Clone, Copy, Debug)]
+pub struct Namco340 {
+    /// Whether it is a 175. It never changes.
+    is_175: bool,
+}
+
+impl Namco340 {
+    /// The 340.
+    pub const NEW: Self = Self { is_175: false };
+    /// The 175.
+    pub const N175: Self = Self { is_175: true };
+}
+
+impl Mapper for Namco340 {
+    fn power_on(&mut self, memory: &mut Memory) {
+        if self.is_175 {
+            memory.work = vec![0; 0x800].into();
+            (memory.work_readable, memory.work_writable) = (true, true);
+            memory.name_banks = VERTICAL;
+        }
+    }
+    fn before_write(&self, _now: Clock, address: u16, _data: u8) -> Option<Clock> {
+        match address {
+            0x8000..0xc000 => Some(0),
+            0xe000..0xe800 if !self.is_175 => Some(1),
+            _ => None,
+        }
+    }
+    fn write(&mut self, memory: &mut Memory, _wires: &mut Wires, address: u16, data: u8) {
+        match address {
+            0x8000..0xc000 => {
+                memory.map_patterns(usize::from(address >> 11 & 7), 1, data.into());
+            }
+            0xc000..0xc800 if self.is_175 => {
+                memory.work_readable = data & 1 != 0;
+                memory.work_writable = memory.work_readable;
+            }
+            0xe000..0xe800 if !self.is_175 => {
+                memory.map_program(0, 1, (data & 0x3f).into());
+                memory.name_banks = [[0; 4], VERTICAL, [1; 4], HORIZONTAL][usize::from(data >> 6)];
+            }
+            0xe000..0xf800 => {
+                memory.map_program(usize::from(address >> 11 & 3), 1, data.into());
+            }
+            _ => {}
+        }
+    }
+    fn read(&mut self, memory: &mut Memory, _wires: &mut Wires, address: u16) -> Option<u8> {
+        if !self.is_175 {
+            return memory.read_work(address);
+        }
+        let byte = memory.work[usize::from(address & 0x7ff)];
+        let on = memory.work_readable;
+        (address >= 0x6000).then_some(if on { byte } else { (address >> 8) as u8 })
+    }
+    fn write_low(&mut self, memory: &mut Memory, _wires: &mut Wires, address: u16, data: u8) {
+        if !self.is_175 {
+            memory.write_work(address, data);
+        } else if address >= 0x6000 && memory.work_writable {
+            memory.work[usize::from(address & 0x7ff)] = data;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::Banked;
@@ -376,5 +526,51 @@ mod tests {
         let mut board = Banked::new(&cartridge(16, 16), X1005::ONE_SCREEN).unwrap();
         write(&mut board, &[(0x7ef0, 0x80), (0x7ef6, 1)]);
         assert_eq!(board.memory.name_banks, [1; 4]);
+    }
+
+    #[test]
+    fn sunsoft4_can_have_its_name_tables_in_the_patterns() {
+        let mut board = Banked::new(&cartridge(16, 256), Sunsoft4::<false>::NEW).unwrap();
+        write(&mut board, &[(0x9000, 5), (0xc000, 3), (0xd000, 4), (0xf000, 2)]);
+        board.write_name(0x400, 0x77);
+        assert_eq!((board.name(0x400), board.pattern(0x800), board.program(0x8000)), (0x77, 10, 4));
+        write(&mut board, &[(0xe000, 0x10)]);
+        assert_eq!([0, 0x400, 0x800].map(|at| board.name(at)), [0x83, 0x84, 0x83]);
+        board.write_name(0x400, 0x55);
+        write(&mut board, &[(0xe000, 1)]);
+        assert_eq!(board.name(0x800), 0x77, "what was written went nowhere");
+    }
+
+    #[test]
+    fn the_smaller_cartridge_of_dcs_is_gone_after_a_while() {
+        let mut board = Banked::new(&cartridge(32, 8), Sunsoft4::<true>::NEW).unwrap();
+        assert_eq!(programs(&mut board), [0, 1, 14, 15]);
+        write(&mut board, &[(0xf000, 1), (0x6000, 0)]);
+        for _ in 1..DCS_READS {
+            assert_eq!(board.program(0x8000), 18);
+            assert_eq!(board.program(0xe000), 15, "these reads do not count");
+        }
+        assert_eq!(board.program(0x8000), 2);
+        write(&mut board, &[(0x6000, 0)]);
+        assert_eq!(board.program(0x8000), 18);
+        write(&mut board, &[(0xf000, 9)]);
+        assert_eq!(board.program(0x8000), 2, "this is the larger cartridge's");
+    }
+
+    #[test]
+    fn namcos_175_has_memory_and_its_340_chooses_its_name_tables() {
+        let mut w = wires();
+        let mut board = Banked::new(&cartridge(16, 16), Namco340::NEW).unwrap();
+        write(&mut board, &[(0xe000, 0x83), (0xe800, 4), (0xf000, 5), (0x9800, 9)]);
+        assert_eq!((programs(&mut board), board.pattern(0xc00)), ([3, 4, 5, 15], 9));
+        assert_eq!(board.memory.name_banks, [1; 4]);
+        let mut board = Banked::new(&cartridge(16, 16), Namco340::N175).unwrap();
+        write(&mut board, &[(0xe000, 0x83), (0x6001, 7)]);
+        assert_eq!((board.program(0x8000), board.memory.name_banks), (3, VERTICAL));
+        assert_eq!(board.read(&mut w, 0x7801), Some(7));
+        write(&mut board, &[(0xc000, 0), (0x6001, 8)]);
+        assert_eq!(board.read(&mut w, 0x7801), Some(0x78), "it is off");
+        write(&mut board, &[(0xc000, 1)]);
+        assert_eq!(board.read(&mut w, 0x7801), Some(7));
     }
 }
