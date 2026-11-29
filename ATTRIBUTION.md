@@ -37,6 +37,20 @@ its problems here, and not to them.
 
 Its license is in `licenses/nestopia-COPYING`.
 
+## In the app
+
+- **forge,** emuforge's shared parts, with xbemu's menu and savestates:
+  <https://github.com/emuforge/forge>, GPL-3.0-or-later. The menu's font is from
+  `font8x8` by Daniel Hepper, in the public domain.
+- **The gamepad mappings** that `gilrs` has are from the SDL game controller
+  database.
+- This software is based in part on the work of the Independent JPEG Group
+  (through the `jpeg-encoder` crate, which writes screenshots).
+
+The other Rust crates are in `Cargo.lock`, and keep their own licenses.
+`deny.toml` has the licenses that are allowed. All of them go together with the
+GPL.
+
 ## Others
 
 Used to test, and not part of nesemu:

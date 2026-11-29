@@ -1349,5 +1349,24 @@ const WRITE_CYCLES: [u8; 256] = [
     0x00, 0x00, 0x00, 0xc0, 0x00, 0x00, 0x30, 0x30, 0x00, 0x00, 0x00, 0x60, 0x00, 0x00, 0x60, 0x60,
 ];
 
+forge_state::state_fields!(Wires {
+    now,
+    began,
+    wake,
+    frame,
+    past,
+    bus,
+    internal_bus,
+    pc,
+    opcode,
+    masked,
+    ram,
+    nmi_at,
+    irq_at,
+    polled_at,
+    irq_low,
+});
+forge_state::state_fields!(Cpu { wires, a, x, y, sp, nz, c, v, d, jammed });
+
 #[cfg(test)]
 mod tests;

@@ -18,3 +18,4 @@ forge-app = { path = "../../../forge/crates/forge-app" }
 forge-menu = { path = "../../../forge/crates/forge-menu" }
 winit = "0.30.13"
 gilrs = "0.11.2"
+log = "0.4.29"

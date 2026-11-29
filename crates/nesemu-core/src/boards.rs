@@ -6,6 +6,7 @@
 use crate::board::{Board, Cartridge, LoadError, NAMES_AT_POWER_ON};
 use crate::cpu::{CYCLE, Clock, IrqSource, Wires};
 use crate::ppu::DOT;
+use forge_state::{StateIo, Stateful};
 
 /// Which of the cartridge's name tables is seen at each of the four addresses.
 type Names = [u8; 4];
@@ -90,6 +91,40 @@ impl Memory {
         }
     }
 
+    /// Saves or loads all that can change. The sizes have to be the same: they are the
+    /// cartridge's.
+    fn state(&mut self, io: &mut StateIo) {
+        io.io(&mut self.program_banks);
+        io.io(&mut self.pattern_banks);
+        io.io(&mut self.name_banks);
+        io.io(&mut self.work_bank);
+        io.io(&mut self.work_readable);
+        io.io(&mut self.work_writable);
+        io.io(&mut self.names);
+        let mut sizes = (self.patterns.len(), self.work.len());
+        io.io(&mut sizes);
+        if sizes != (self.patterns.len(), self.work.len()) {
+            return io.fail("the cartridge's memory has another size");
+        }
+        if self.patterns_are_ram {
+            io.bytes(&mut self.patterns);
+        }
+        io.bytes(&mut self.work);
+        // Each bank has to be in its memory, and the whole of it.
+        let inside = |banks: &[usize], size: usize, memory: usize| {
+            banks.iter().all(|&bank| bank % size == 0 && bank < memory)
+        };
+        let work = self.work.is_empty() || inside(&[self.work_bank], 0x2000, self.work.len());
+        if !inside(&self.program_banks, 0x2000, self.program.len())
+            || !inside(&self.pattern_banks, 0x400, self.patterns.len())
+            || self.name_banks.iter().any(|&bank| bank > 3)
+            || !work
+            || self.work.is_empty() && (self.work_readable || self.work_writable)
+        {
+            io.fail("a bank is outside of the cartridge");
+        }
+    }
+
     #[inline(always)]
     fn name_at(&self, address: u16) -> usize {
         usize::from(self.name_banks[usize::from(address >> 10 & 3)]) << 10
@@ -117,6 +152,8 @@ pub trait Mapper: Clone + Send + 'static {
     fn address_changed(&mut self, _wires: &mut Wires, _address: u16, _at: Clock) {}
     /// See [`Board::end_frame`].
     fn end_frame(&mut self, _frame: Clock) {}
+    /// Saves or loads the mapper's own registers.
+    fn state(&mut self, _io: &mut StateIo) {}
 }
 
 /// A board whose banks a mapper chooses.
@@ -192,6 +229,10 @@ impl<M: Mapper> Board for Banked<M> {
     }
     fn end_frame(&mut self, frame: Clock) {
         self.mapper.end_frame(frame);
+    }
+    fn state(&mut self, io: &mut StateIo) {
+        self.memory.state(io);
+        self.mapper.state(io);
     }
     fn battery(&self) -> Option<&[u8]> {
         (self.memory.battery && !self.memory.work.is_empty()).then_some(&self.memory.work)
@@ -335,7 +376,15 @@ impl Mapper for Mmc1 {
     fn end_frame(&mut self, frame: Clock) {
         self.ready_at = self.ready_at.saturating_sub(frame);
     }
+    fn state(&mut self, io: &mut StateIo) {
+        Stateful::state(self, io);
+        if self.bits > 4 {
+            io.fail("MMC1 has too many bits");
+        }
+    }
 }
+
+forge_state::state_fields!(Mmc1 { registers, buffer, bits, ready_at });
 
 /// How long the PPU's address line 12 has to wait since it last rose, to count again.
 const FILTER: Clock = 16 * DOT;
@@ -457,7 +506,22 @@ impl Mapper for Mmc3 {
     fn end_frame(&mut self, frame: Clock) {
         self.counts_at = self.counts_at.saturating_sub(frame);
     }
+    fn state(&mut self, io: &mut StateIo) {
+        Stateful::state(self, io);
+    }
 }
+
+forge_state::state_fields!(Mmc3 {
+    control,
+    programs,
+    patterns,
+    latch,
+    count,
+    reload,
+    enabled,
+    line,
+    counts_at,
+});
 
 #[cfg(test)]
 mod tests {

@@ -26,6 +26,9 @@ allow = [
     "BSD-2-Clause",
     "BSD-3-Clause",
     "ISC",
+    # Parts of jpeg-encoder. It goes together with the GPL, and asks for the line in
+    # ATTRIBUTION.md.
+    "IJG",
     "Zlib",
     "Unlicense",
     "Unicode-3.0",

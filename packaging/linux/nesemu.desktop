@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=nesemu
+Comment=Nintendo Entertainment System emulator
+Exec=nesemu %f
+Icon=nesemu
+Terminal=false
+Categories=Game;Emulator;

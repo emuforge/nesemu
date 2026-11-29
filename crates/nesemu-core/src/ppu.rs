@@ -7,6 +7,8 @@
 //!
 //! This is the exact version, one dot at a time. A faster one has to agree with it.
 
+use forge_state::{StateIo, Stateful};
+
 use crate::{
     board::Board,
     cpu::{Clock, NEVER, Wires},
@@ -1136,6 +1138,81 @@ impl Ppu {
 fn shown(color: u8, with: u8) -> u16 {
     let keep = if with & mask::GREY != 0 { 0x30 } else { 0x3f };
     u16::from(color & keep) | u16::from(with & mask::EMPHASIS) << 1
+}
+
+impl Stateful for Phase {
+    fn state(&mut self, io: &mut StateIo) {
+        const ALL: [Phase; 10] = [
+            Phase::Idle,
+            Phase::Y,
+            Phase::Tile,
+            Phase::Attributes,
+            Phase::X,
+            Phase::Overflow,
+            Phase::Overflow1,
+            Phase::Overflow2,
+            Phase::Overflow3,
+            Phase::Done,
+        ];
+        let mut number = *self as u8;
+        number.state(io);
+        match ALL.get(usize::from(number)) {
+            Some(phase) => *self = *phase,
+            None => io.fail("there is no such phase of sprite evaluation"),
+        }
+    }
+}
+
+forge_state::state_fields!(Unit { counter, shift, behind, zero, palette, pixels });
+forge_state::state_fields!(Scroll { address, latch, fine_x, second });
+forge_state::state_fields!(MemoryBus { address, latch, data, pattern });
+forge_state::state_fields!(Tiles { pattern, attribute, fetched, index, pixels });
+forge_state::state_fields!(Sprites {
+    phase,
+    index,
+    write,
+    used,
+    corrupt,
+    address,
+    second_address,
+    second_full,
+    zero_in_line,
+    units,
+    active,
+});
+
+/// All but the picture, which each frame draws again.
+impl Stateful for Ppu {
+    fn state(&mut self, io: &mut StateIo) {
+        io.io(&mut self.ctrl);
+        io.io(&mut self.mask);
+        io.io(&mut self.status);
+        io.io(&mut self.oam_address);
+        io.io(&mut self.scroll);
+        io.io(&mut self.bus);
+        io.io(&mut self.oam_data);
+        io.io(&mut self.oam);
+        io.io(&mut self.second_oam);
+        io.io(&mut self.palette);
+        io.io(&mut self.line);
+        io.io(&mut self.listens_at);
+        io.io(&mut self.count);
+        io.io(&mut self.dot);
+        io.io(&mut self.line_start);
+        io.io(&mut self.odd);
+        io.io(&mut self.tiles);
+        io.io(&mut self.background_mask);
+        io.io(&mut self.sprite_mask);
+        io.io(&mut self.background_show);
+        io.io(&mut self.sprite_show);
+        io.io(&mut self.sprites);
+        io.io(&mut self.sprite_height);
+        io.io(&mut self.colors);
+        io.io(&mut self.target);
+        if self.sprites.active > 8 {
+            io.fail("there are more than eight sprites in a line");
+        }
+    }
 }
 
 #[cfg(test)]

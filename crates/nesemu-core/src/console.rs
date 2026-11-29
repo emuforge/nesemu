@@ -4,6 +4,8 @@
 //! sample DMA from `NstApu.cpp`, the controllers from `NstMachine.cpp` and `NstInpPad.cpp`, and
 //! reads of nothing from `NstBoard.cpp`.
 
+use forge_state::{StateIo, Stateful};
+
 use crate::{
     apu::Apu,
     board::{Board, Cartridge, LoadError, Nrom},
@@ -763,6 +765,17 @@ impl<B: Board> Console<B> {
         &self.machine.ppu.picture
     }
 
+    /// Saves or loads everything but the cartridge's programs and patterns. Each part has a
+    /// version of its own, and an older one is still read.
+    fn state(&mut self, io: &mut StateIo) {
+        let Self { cpu, machine: m } = self;
+        io.section(*b"CPU ", 1, |io, _| io.io(cpu));
+        io.section(*b"PPU ", 1, |io, _| io.io(&mut m.ppu));
+        io.section(*b"APU ", 1, |io, _| io.io(&mut m.apu));
+        io.section(*b"MACH", 1, |io, _| io.io(&mut MachineState(m)));
+        io.section(*b"CART", 1, |io, _| m.board.state(io));
+    }
+
     /// The last frame's sound: one channel, at [`crate::sound::RATE`].
     pub fn sound(&self) -> &[i16] {
         self.machine.apu.sound.samples()
@@ -771,6 +784,26 @@ impl<B: Board> Console<B> {
     /// The console's 2 KiB of memory.
     pub fn ram(&self) -> &[u8; 0x800] {
         &self.cpu.wires.ram
+    }
+}
+
+forge_state::state_fields!(Pad { buttons, strobe, stream });
+
+/// What is between the parts that have sections of their own.
+struct MachineState<'a, B>(&'a mut Machine<B>);
+
+impl<B> Stateful for MachineState<'_, B> {
+    fn state(&mut self, io: &mut StateIo) {
+        let m = &mut *self.0;
+        io.io(&mut m.latch);
+        io.io(&mut m.latched_at);
+        io.io(&mut m.read_buffer);
+        io.io(&mut m.data_read_at);
+        io.io(&mut m.pads);
+        io.io(&mut m.strobe_on);
+        io.io(&mut m.strobe_seen);
+        io.io(&mut m.strobe_at);
+        io.io(&mut m.sprite_dma);
     }
 }
 
@@ -790,8 +823,11 @@ pub trait Nes: Send {
     /// Puts back what the battery kept. It changes nothing when the size is not the same, and
     /// says whether it was.
     fn load_battery(&mut self, kept: &[u8]) -> bool;
-    /// This console as it is now.
-    fn copy(&self) -> Box<dyn Nes>;
+    /// The state between two frames, for the same game. It has the memory that a battery keeps,
+    /// as that can also be what the game works with.
+    fn save(&mut self) -> Vec<u8>;
+    /// Goes on from a state. Nothing changes if it cannot be used, and it says why.
+    fn load(&mut self, state: &[u8]) -> Result<(), String>;
 }
 
 impl<B: Board> Nes for Console<B> {
@@ -819,8 +855,23 @@ impl<B: Board> Nes for Console<B> {
             _ => false,
         }
     }
-    fn copy(&self) -> Box<dyn Nes> {
-        Box::new(self.clone())
+    fn save(&mut self) -> Vec<u8> {
+        let mut io = StateIo::save();
+        self.state(&mut io);
+        io.into_bytes()
+    }
+    fn load(&mut self, state: &[u8]) -> Result<(), String> {
+        forge_state::check(state)?;
+        let mut loaded = self.clone();
+        let mut io = StateIo::load(state.to_vec());
+        loaded.state(&mut io);
+        match io.failed() {
+            Some(why) => Err(why.to_owned()),
+            None => {
+                *self = loaded;
+                Ok(())
+            }
+        }
     }
 }
 
@@ -920,4 +971,120 @@ mod tests {
             assert_eq!(left != 0, stays, "{marked:x}");
         }
     }
+
+    /// A file for each board: 128 KiB of program and patterns, or memory for them. The program
+    /// counts in memory, plays sound, and draws.
+    fn games() -> Vec<(u8, Vec<u8>)> {
+        let program = [
+            0xa9, 0x1e, 0x8d, 0x01, 0x20, 0xa9, 0x0f, 0x8d, 0x15, 0x40, 0xa9, 0xbf, 0x8d, 0x00,
+            0x40, 0x8d, 0x0c, 0x40, 0xa9, 0x40, 0x8d, 0x02, 0x40, 0x8d, 0x03, 0x40, 0x8d, 0x0e,
+            0x40, 0x8d, 0x0f, 0x40, 0xe6, 0x10, 0xd0, 0xfc, 0xe6, 0x11, 0xa5, 0x11, 0x8d, 0x00,
+            0x60, 0x4c, 0x20, 0xe0,
+        ];
+        let file = |mapper: u8| {
+            let (banks, patterns) = if mapper == 0 { (2, 1) } else { (8, (mapper % 2) * 4) };
+            let mut file = vec![b'N', b'E', b'S', 0x1a, banks, patterns, mapper << 4 | 2, 0];
+            file.resize(16, 0);
+            for _ in 0..usize::from(banks) * 2 {
+                let mut bank = vec![0xea; 0x2000];
+                bank[..program.len()].copy_from_slice(&program);
+                bank[0x1ffa..].copy_from_slice(&[0, 0xe0, 0, 0xe0, 0, 0xe0]);
+                file.extend(bank);
+            }
+            file.extend((0..usize::from(patterns) * 0x2000).map(|i| ((i * 7) >> 3) as u8));
+            file
+        };
+        [0, 1, 2, 3, 4, 7].map(|mapper| (mapper, file(mapper))).into()
+    }
+
+    #[test]
+    fn a_new_console_goes_on_from_a_state_as_the_old_one_does() {
+        for (mapper, game) in games() {
+            let mut old = load(&game, 0).unwrap();
+            (0..20).for_each(|_| old.run_frame([1, 0]));
+            let state = old.save();
+            let mut new = load(&game, 0xff).unwrap();
+            (0..3).for_each(|_| new.run_frame([0x18, 2]));
+            new.load(&state).unwrap();
+            assert_eq!(new.save(), state, "mapper {mapper}");
+            assert_ne!(old.ram()[0x10..0x12], [0, 0], "the program runs");
+            for frame in 0..20 {
+                old.run_frame([frame, 0]);
+                new.run_frame([frame, 0]);
+                assert_eq!(old.ram(), new.ram(), "mapper {mapper}, frame {frame}");
+                assert_eq!(old.sound(), new.sound(), "mapper {mapper}, frame {frame}");
+                assert!(old.picture() == new.picture(), "mapper {mapper}, frame {frame}");
+            }
+            assert_eq!(old.save(), new.save());
+        }
+    }
+
+    #[test]
+    fn a_state_that_cannot_be_used_changes_nothing_and_never_panics() {
+        for (mapper, game) in games() {
+            let mut nes = load(&game, 0).unwrap();
+            (0..5).for_each(|_| nes.run_frame([0, 0]));
+            let before = nes.save();
+            for length in (0..before.len()).step_by(97) {
+                assert!(nes.load(&before[..length]).is_err(), "mapper {mapper}, {length}");
+                assert_eq!(nes.save(), before);
+            }
+            // A file's sum finds damage first. This is for what got past it: the state is
+            // refused, or the console runs on with it.
+            for at in (0..before.len()).step_by(if mapper == 4 { 41 } else { 401 }) {
+                let mut damaged = before.clone();
+                damaged[at] ^= 0xff;
+                let mut other = load(&game, 0).unwrap();
+                if other.load(&damaged).is_ok() {
+                    other.save();
+                }
+            }
+        }
+        let [mut a, b] = [1, 4].map(|m| {
+            let (_, game) = games().into_iter().find(|g| g.0 == m).unwrap();
+            load(&game, 0).unwrap()
+        });
+        let mut b = b;
+        let state = b.save();
+        assert!(a.load(&state).is_err(), "another board's");
+    }
+
+    /// When this fails, what is saved has changed. Give that section a new version, still read
+    /// the old one, and only then record the new shape.
+    #[test]
+    fn the_saved_layout_of_each_board_is_the_recorded_one() {
+        let shape = |console: &mut dyn FnMut(&mut StateIo)| {
+            let mut io = StateIo::probe();
+            console(&mut io);
+            io.shape_hash()
+        };
+        let mut shapes = Vec::new();
+        for (mapper, game) in games() {
+            let c = Cartridge::read(&game).unwrap();
+            macro_rules! add {
+                ($board:expr) => {{
+                    let mut console = Console::new($board.unwrap(), 0);
+                    shapes.push((mapper, shape(&mut |io| console.state(io))));
+                }};
+            }
+            match mapper {
+                0 => add!(Nrom::new(&c)),
+                1 => add!(Banked::new(&c, Mmc1::NEW)),
+                2 => add!(Banked::new(&c, Uxrom)),
+                3 => add!(Banked::new(&c, Cnrom)),
+                4 => add!(Banked::new(&c, Mmc3::NEW)),
+                _ => add!(Banked::new(&c, Axrom)),
+            }
+        }
+        assert_eq!(shapes, RECORDED);
+    }
+
+    const RECORDED: [(u8, u64); 6] = [
+        (0, 12574323497332282798),
+        (1, 546414046220618680),
+        (2, 17993804701814046358),
+        (3, 1234394160802227416),
+        (4, 15064261824593041950),
+        (7, 1234394160802227416),
+    ];
 }

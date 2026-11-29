@@ -5,6 +5,7 @@
 //! are whole numbers, so every machine makes the same samples.
 
 use crate::cpu::{CYCLE, Clock};
+use forge_state::{StateIo, Stateful};
 
 /// Samples a second.
 pub const RATE: u32 = 48_000;
@@ -16,6 +17,9 @@ const CYCLE_UNITS: i64 = CYCLE as i64 * UNITS;
 
 /// When the pulses and the noise first step after the console is turned on.
 const FIRST: i64 = 2048 * CYCLE_UNITS;
+
+/// No channel waits longer than this for its next step.
+const LONGEST: i64 = 4096 * 2 * CYCLE_UNITS;
 
 const DUTY: [u8; 4] = [0b0000_0010, 0b0000_0110, 0b0001_1110, 0b1111_1001];
 const NOISE_PERIODS: [i64; 16] =
@@ -417,6 +421,59 @@ impl Sound {
 impl Default for Sound {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+forge_state::state_fields!(Envelope { control, decay, count, restart });
+forge_state::state_fields!(Pulse {
+    envelope,
+    wave,
+    period,
+    timer,
+    step,
+    duty,
+    valid,
+    active,
+    sweep_rate,
+    sweep_count,
+    sweep_reload,
+    sweep_down,
+    sweep_shift,
+});
+forge_state::state_fields!(Triangle { control, wave, timer, step, level, linear, reload, gate });
+forge_state::state_fields!(Noise { envelope, period, timer, bits, tap, active });
+
+/// All but the tables, which are always the same, and the samples, which are the last frame's.
+impl Stateful for Sound {
+    fn state(&mut self, io: &mut StateIo) {
+        io.io(&mut self.pulses);
+        io.io(&mut self.triangle);
+        io.io(&mut self.noise);
+        io.io(&mut self.at);
+        io.io(&mut self.done);
+        io.io(&mut self.sum);
+        io.io(&mut self.next_sum);
+        io.io(&mut self.blocker);
+        // What is here is used to find its place in tables, and to count time that has to pass.
+        let time = |timer: i64, period: i64| period > 0 && (0..=period).contains(&timer);
+        let pulses = self.pulses.iter().all(|p| {
+            let period = (i64::from(p.wave) + 1) * 2 * CYCLE_UNITS;
+            let timer = (0..=LONGEST).contains(&p.timer);
+            let shape = p.wave <= 0x7ff && p.duty < 4 && p.step < 8 && p.sweep_shift < 8;
+            (p.period == period || p.period == Pulse::NEW.period) && timer && shape
+        });
+        let t = &self.triangle;
+        let triangle = t.wave <= 0x7ff && t.level < 16 && (0..=LONGEST).contains(&t.timer);
+        let n = &self.noise;
+        let noise = NOISE_PERIODS.contains(&(n.period / CYCLE_UNITS))
+            && (0..=LONGEST).contains(&n.timer)
+            && (n.tap == 8 || n.tap == 13);
+        let envelopes =
+            [&self.pulses[0].envelope, &self.pulses[1].envelope, &n.envelope].map(|e| e.decay < 16);
+        let all = pulses && triangle && noise && envelopes == [true; 3];
+        if !all || !time(self.done, SAMPLE - 1) {
+            io.fail("the sound cannot be like this");
+        }
     }
 }
 

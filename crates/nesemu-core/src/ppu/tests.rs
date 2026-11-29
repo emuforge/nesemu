@@ -9,6 +9,7 @@ struct Plain {
 }
 
 impl Board for Plain {
+    fn state(&mut self, _: &mut forge_state::StateIo) {}
     fn program(&mut self, _: u16) -> u8 {
         0
     }

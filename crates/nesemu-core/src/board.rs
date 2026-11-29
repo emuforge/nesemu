@@ -1,6 +1,7 @@
 //! Cartridges: the file's header, and the boards.
 
 use crate::cpu::{Clock, Wires};
+use forge_state::StateIo;
 use std::fmt;
 
 /// A cartridge's board. It is a type parameter of the console, so that each board gets code of
@@ -44,6 +45,8 @@ pub trait Board: Clone + Send + 'static {
     /// Starts counting from the next frame.
     #[inline(always)]
     fn end_frame(&mut self, _frame: Clock) {}
+    /// Saves or loads what the board and its memory have. What cannot change is not in it.
+    fn state(&mut self, io: &mut StateIo);
     /// The memory that a battery keeps, if there is any.
     fn battery(&self) -> Option<&[u8]> {
         None
@@ -231,6 +234,12 @@ impl Board for Nrom {
     fn write_name(&mut self, address: u16, data: u8) {
         let at = self.name_at(address);
         self.names[at] = data;
+    }
+    fn state(&mut self, io: &mut StateIo) {
+        io.io(&mut self.names);
+        if self.patterns_are_ram {
+            io.io(&mut self.patterns);
+        }
     }
 }
 

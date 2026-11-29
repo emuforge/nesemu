@@ -17,9 +17,11 @@ use std::time::{Duration, Instant};
 use forge_app::audio::Audio;
 use forge_app::basics::{self, Action, Clicks, Line, Rate};
 use forge_app::files::{self, Battery};
+use forge_app::logger;
 use forge_app::overlay::{Change, Overlay};
+use forge_app::slots::Slots;
 use forge_app::video::Video;
-use forge_menu::{Menu, Navigator, Outcome, Press, SLOTS, Slot};
+use forge_menu::{Menu, Navigator, Outcome, Press};
 use gilrs::{Button, EventType, GamepadId, Gilrs};
 use nesemu_core::board::Cartridge;
 use nesemu_core::console::{self, Nes};
@@ -43,15 +45,6 @@ const NO_GAMEPAD: Duration = Duration::from_millis(100);
 const KEEP_EVERY: u64 = 120;
 /// How many frames are run for each one shown, when they go fast.
 const FAST: u32 = 4;
-const SLOTS_NOTE: &str = "Kept until nesemu is closed";
-
-/// A savestate. It is only kept in memory.
-struct State {
-    nes: Box<dyn Nes>,
-    picture: Vec<u8>,
-    at: Instant,
-}
-
 struct App {
     options: Options,
     /// The game's name.
@@ -60,7 +53,9 @@ struct App {
     game: Vec<u8>,
     nes: Box<dyn Nes>,
     battery: Option<Battery>,
-    states: [Option<State>; SLOTS],
+    slots: Slots,
+    /// The game's id.
+    id: String,
     slot: usize,
     /// What is used now, and what the file has: the command line changes only the first.
     settings: Settings,
@@ -192,7 +187,7 @@ impl App {
     /// Writes one of the app's own files.
     fn keep(&mut self, name: &str, text: &str) {
         if let Err(e) = files::replace(&self.data_dir.join(name), text.as_bytes()) {
-            eprintln!("nesemu: cannot write {name}: {e}");
+            log::warn!(target: "app", "cannot write {name}: {e}");
             self.say(format!("cannot write {name}"));
         }
     }
@@ -265,12 +260,7 @@ impl App {
     }
 
     fn show_slots(&mut self) {
-        let slots = std::array::from_fn(|i| {
-            let state = self.states[i].as_ref()?;
-            let picture = (WIDTH as u32, HEIGHT as u32, state.picture.clone());
-            Some(Slot { when: basics::ago(state.at.elapsed()), picture })
-        });
-        self.menu.set_slots(slots, SLOTS_NOTE);
+        self.menu.set_slots(self.slots.shown(), "");
     }
 
     /// The menu has closed, and the game goes on.
@@ -359,43 +349,82 @@ impl App {
     }
 
     fn save_state(&mut self) {
-        self.states[self.slot] =
-            Some(State { nes: self.nes.copy(), picture: self.rgba.clone(), at: Instant::now() });
-        self.say(format!("Saved to slot {}", self.slot));
-        self.show_slots();
+        let (slot, state) = (self.slot, self.nes.save());
+        match self.slots.save(slot, &state, (WIDTH as u32, HEIGHT as u32), &self.rgba) {
+            Ok(()) => {
+                log::info!(target: "state", "state saved to slot {slot}");
+                self.say(format!("Saved to slot {slot}"));
+            }
+            Err(e) => {
+                log::warn!(target: "state", "slot {slot} not saved: {e}");
+                self.say(format!("Slot {slot} not saved"));
+            }
+        }
+        // They are read from the disk, so only when they are seen.
+        if self.menu.is_open() {
+            self.show_slots();
+        }
+    }
+
+    /// Goes on from a state, and says whether the battery had another save. It is the state's
+    /// from now on, as the game works with that memory too, and the one before is kept.
+    fn go_on_from(&mut self, state: &[u8]) -> Result<bool, String> {
+        let before = self.nes.battery().map(<[u8]>::to_vec);
+        let undo = self.nes.save();
+        self.nes.load(state)?;
+        let (Some(before), Some(battery)) = (before, &self.battery) else { return Ok(false) };
+        if self.nes.battery() == Some(&*before) {
+            return Ok(false);
+        }
+        if let Err(e) = battery.back_up(&before) {
+            self.nes.load(&undo)?;
+            return Err(format!("the save cannot be kept: {e}"));
+        }
+        Ok(true)
     }
 
     fn load_state(&mut self) {
-        let Some(state) = &self.states[self.slot] else {
-            return self.say(format!("Slot {}: the slot is empty", self.slot));
-        };
-        // The player's own save stays as it is now: a state never takes it back.
-        let mut nes = state.nes.copy();
-        if let Some(now) = self.nes.battery() {
-            nes.load_battery(now);
+        let slot = self.slot;
+        match self.slots.load(slot).and_then(|state| self.go_on_from(&state)) {
+            Ok(differs) => {
+                log::info!(target: "state", "state loaded from slot {slot}");
+                let note = if differs { " (saved games differ)" } else { "" };
+                self.say(format!("Loaded slot {slot}{note}"));
+                // It is seen behind the menu too.
+                if let Some((size, rgba)) = self.slots.picture(slot)
+                    && size == (WIDTH as u32, HEIGHT as u32)
+                {
+                    self.rgba = rgba;
+                    if let Some(video) = &self.video {
+                        video.show(Some(&self.rgba));
+                    }
+                }
+            }
+            Err(why) => {
+                log::warn!(target: "state", "slot {slot} not loaded: {why}");
+                self.say(format!("Slot {slot}: {why}"));
+            }
         }
-        self.nes = nes;
-        self.rgba.clone_from(&state.picture);
-        // It is seen behind the menu too.
-        if let Some(video) = &self.video {
-            video.show(Some(&self.rgba));
-        }
-        self.say(format!("Loaded slot {}", self.slot));
     }
 
     fn choose_slot(&mut self, forward: bool) {
         self.slot = basics::step_slot(self.slot, forward);
-        self.say(basics::slot_message(self.slot, self.states[self.slot].is_some()));
+        self.say(basics::slot_message(self.slot, self.slots.is_used(self.slot)));
     }
 
+    /// Saves what is in the window: the picture, and what is over it.
     fn screenshot(&mut self) {
+        let Some((size, rgb)) = self.video.as_ref().and_then(Video::capture) else { return };
         let default = || self.data_dir.join("screenshots");
         let folder = self.options.screenshot_dir.clone().unwrap_or_else(default);
-        let note = match files::screenshot(&folder, "nesemu", (WIDTH, HEIGHT), &self.rgba) {
-            Ok(path) => path.file_name().unwrap_or_default().to_string_lossy().into_owned(),
-            Err(e) => format!("no screenshot: {e}"),
-        };
-        self.say(note);
+        let name = format!("nesemu-{}-{:06}", &self.id[..8], self.frames);
+        match files::screenshot(&folder, &name, size, &rgb) {
+            Ok(path) => log::info!(target: "app", "screenshot {}", path.display()),
+            Err(e) => {
+                log::warn!(target: "app", "no screenshot: {e}");
+                self.say("No screenshot");
+            }
+        }
     }
 
     fn toggle_fullscreen(&mut self) {
@@ -553,8 +582,8 @@ fn start(options: Options) -> Result<bool, String> {
     let data_dir = data_dir.ok_or("there is no home folder: use --data-dir")?;
     let game = files::read_game(&options.game, &["nes"])?;
     let mut nes = console::load(&game, 0).map_err(|e| e.to_string())?;
-    let save =
-        data_dir.join("saves").join(files::game_id(game.get(16..).unwrap_or_default()) + ".sav");
+    let id = files::game_id(game.get(16..).unwrap_or_default());
+    let save = data_dir.join("saves").join(format!("{id}.sav"));
     let battery = match nes.battery().map(<[u8]>::to_vec) {
         Some(now) => Some(Battery::open(save, &now, |kept| nes.load_battery(kept))?),
         None => None,
@@ -563,7 +592,7 @@ fn start(options: Options) -> Result<bool, String> {
     if !path.exists()
         && let Err(e) = files::replace(&path, controls::DEFAULTS.as_bytes())
     {
-        eprintln!("nesemu: cannot write {}: {e}", path.display());
+        log::warn!(target: "app", "cannot write {}: {e}", path.display());
     }
     let text = std::fs::read_to_string(&path).unwrap_or_default();
     let controls = Controls::read(&text).map_err(|e| format!("{}, {e}", path.display()))?;
@@ -571,21 +600,21 @@ fn start(options: Options) -> Result<bool, String> {
     if text.contains("controls, version 1.")
         && let Err(e) = files::replace(&path, controls.write().as_bytes())
     {
-        eprintln!("nesemu: cannot write {}: {e}", path.display());
+        log::warn!(target: "app", "cannot write {}: {e}", path.display());
     }
     let text = std::fs::read_to_string(data_dir.join("settings.txt")).unwrap_or_default();
     let mut saved = Settings::read(&text);
     if options.fullscreen && !saved.is_on(FULLSCREEN) {
         saved.0[FULLSCREEN] = 1;
         if let Err(e) = files::replace(&data_dir.join("settings.txt"), saved.write().as_bytes()) {
-            eprintln!("nesemu: cannot write settings.txt: {e}");
+            log::warn!(target: "app", "cannot write settings.txt: {e}");
         }
     }
     let mut settings = saved;
     if let Some(volume) = options.volume {
         settings.0[VOLUME] = volume.into();
     }
-    let report = |what: &str, e: String| eprintln!("nesemu: no {what}: {e}");
+    let report = |what: &str, e: String| log::warn!(target: "app", "no {what}: {e}");
     let audio =
         Audio::open(sound::RATE, settings.0[VOLUME] as u8).map_err(|e| report("sound", e)).ok();
     let gamepads = Gilrs::new().map_err(|e| report("gamepads", e.to_string())).ok();
@@ -599,11 +628,12 @@ fn start(options: Options) -> Result<bool, String> {
     let now = Instant::now();
     let mut app = App {
         name,
+        slots: Slots::new(&data_dir, "nesemu", &id),
+        id,
         data_dir,
         game,
         nes,
         battery,
-        states: Default::default(),
         slot: 0,
         settings,
         saved,
@@ -634,6 +664,16 @@ fn start(options: Options) -> Result<bool, String> {
         failed: false,
         options,
     };
+    log::info!(target: "app", "{}", args::version());
+    log::info!(target: "core", "running '{}' ({})", app.name, &app.id[..8]);
+    if let Some(name) = app.options.state.clone() {
+        match app.slots.load_named(&name).and_then(|state| app.go_on_from(&state)) {
+            Ok(_) => log::info!(target: "state", "started from the savestate {name}"),
+            Err(why) => {
+                log::warn!(target: "state", "--state {name}: {why}; starting from the beginning");
+            }
+        }
+    }
     let began = Instant::now();
     let result = events.run_app(&mut app);
     app.keep_battery();
@@ -660,10 +700,13 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         Ok(Command::Version) => {
-            println!("nesemu {}", env!("CARGO_PKG_VERSION"));
+            println!("{}", args::version());
             return ExitCode::SUCCESS;
         }
-        Ok(Command::Run(options)) => start(options),
+        Ok(Command::Run(options)) => {
+            logger::init(options.log);
+            start(options)
+        }
         Err(e) => {
             eprintln!("nesemu: {e}\n\n{}", args::USAGE);
             return ExitCode::from(2);

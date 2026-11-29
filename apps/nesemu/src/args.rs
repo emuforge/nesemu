@@ -3,13 +3,17 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
+use log::LevelFilter;
+
 pub const USAGE: &str = "\
 usage: nesemu GAME [options]
 
   GAME                a game: a .nes file, or a .zip with one in it
   --fullscreen        start in fullscreen, and keep the setting
   --volume N          0 to 100, for this run
-  --data-dir DIR      where saves, screenshots and controls.txt are
+  --state STATE       start from a savestate: a slot's number (0 to 9) or a file
+  --data-dir DIR      where saves, states, screenshots and settings are
+  --log LEVEL         off, error, warn, info (default), debug or trace
   --frames N          end after N frames
   --screenshot-at N   save a screenshot after N frames
   --screenshot-dir DIR  where screenshots are (default: in the data folder)
@@ -23,7 +27,8 @@ The menu changes them, and has all the settings.
   F1, Escape, guide   the menu           F2, F4   save and load a state
   Tab (hold)          fast forward       F6, F7   choose the state's slot
   F11, Alt+Enter, double click: fullscreen         F12: screenshot
-States are kept only until nesemu is closed. The game's own saves are kept.
+States and the game's own saves are kept. Before a state with another save is
+loaded, the save is copied beside itself (saves/*.before-state-*.sav).
 ";
 
 #[derive(Debug, PartialEq, Eq)]
@@ -35,6 +40,18 @@ pub struct Options {
     pub frames: Option<u64>,
     pub screenshot_at: Option<u64>,
     pub screenshot_dir: Option<PathBuf>,
+    pub state: Option<String>,
+    pub log: LevelFilter,
+}
+
+/// The version, and the commit in a build that was told it.
+pub fn version() -> String {
+    match option_env!("EMUFORGE_BUILD_COMMIT") {
+        Some(commit) if !commit.is_empty() => {
+            format!("nesemu {} ({commit})", env!("CARGO_PKG_VERSION"))
+        }
+        _ => format!("nesemu {}", env!("CARGO_PKG_VERSION")),
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -54,6 +71,8 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, String
         frames: None,
         screenshot_at: None,
         screenshot_dir: None,
+        state: None,
+        log: LevelFilter::Info,
     };
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
@@ -82,6 +101,11 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, String
             "--frames" => o.frames = Some(number(&name, &value()?)?),
             "--screenshot-at" => o.screenshot_at = Some(number(&name, &value()?)?),
             "--screenshot-dir" => o.screenshot_dir = Some(value()?.into()),
+            "--state" => {
+                let state = value()?.into_string();
+                o.state = Some(state.map_err(|_| "--state cannot be read")?);
+            }
+            "--log" => o.log = number(&name, &value()?).map_err(|_| "there is no such --log")?,
             "--" => plain = true,
             n if n.starts_with('-') => return Err(format!("there is no option {n}")),
             _ if game.is_some() => return Err("only one game can be given".into()),
@@ -127,5 +151,8 @@ mod tests {
         }
         assert!(run(&["--", "--odd=1.nes"]).is_ok());
         assert!(run(&["a=b.nes", "--frames=5", "--screenshot-at", "3"]).is_ok());
+        let Ok(Command::Run(o)) = run(&["a", "--state=3", "--log", "debug"]) else { panic!() };
+        assert_eq!((o.state.as_deref(), o.log), (Some("3"), LevelFilter::Debug));
+        assert!(run(&["a", "--log", "loud"]).is_err());
     }
 }

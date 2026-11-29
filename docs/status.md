@@ -19,16 +19,21 @@ in a standalone app. The base and its license are in `ATTRIBUTION.md`.
   frames of some games, and the cause is not known yet.
 - **Controllers:** two standard ones. There is no light gun, Power Pad or
   adapter for four players, so games that need one cannot be played.
-- **The app:** a `.nes` file or a `.zip` with one. The window, sound, files and
+- **The app:** a `.nes` file or a `.zip` with one. The window, sound, files, log,
+  savestate slots and
   [basics](https://github.com/emuforge/harness/blob/main/guides/frontends.md#the-basics)
   are forge's (`forge-app`), and so is the menu (`forge-menu`). They have xbemu's
-  keys, double click, messages and looks. There is also fast forward (Tab). The
-  settings, the controls and the battery's saves are kept on disk.
-  **Savestates are only in memory, and are lost when the app is closed.**
-  Screenshots are BMP files of the game alone, where xbemu's are JPEG files with
-  what is over it. VSync is off by default, as the game keeps its own time.
-  `--log` and `--state` are missing, and there is no rewind. It was run on Linux,
-  with Wayland and with X11. Gamepads were not tried in the menu.
+  keys, double click, messages, looks, options and screenshots. There is also fast
+  forward (Tab). VSync is off by default, as the game keeps its own time. There is
+  no rewind. It was run on Linux, with Wayland and with X11. Gamepads were not
+  tried in the menu.
+- **Savestates:** ten slots on disk for each game, with pictures, and `--state`.
+  They have everything but the cartridge's programs and patterns, in sections that have
+  versions (`forge-state`). A state of another game, or a damaged one, is
+  refused. **A state has the battery's memory too,** as games also work with it.
+  When that differs from the save, the save is first copied beside itself
+  (`saves/<id>.before-state-<n>.sav`, the last ten). `examples/states.rs` checks
+  them on a person's games.
 - **Not started:** every other mapper, PAL and Dendy, the reset button, and the
   shared interface for cores.
 
@@ -44,8 +49,7 @@ and what is missing here. Take a row out when a test shows that it is kept.
 | 3. Stands alone, steps aside | the app is the only mode |
 | 4. Button mapping | the menu can change every button, but the mapping is the app's own (`controls.txt`), and is the same for all games, gamepads and players |
 | 5. The base and settings | parts of the base (`docs/features.md`). The list of settings is the app's, and no front end can read it |
-| 6. What the player has | savestates are only in memory, and have no format |
 | 8. Pure and lean | it contains no extras. There is no speed standard, and no command that measures it. There is no fast picture code |
 | 9. Proof | no lab or public record, and the accuracy run is not in CI |
 
-Commandments 7 and 10 are followed so far, and have to stay so.
+Commandments 6, 7 and 10 are followed so far, and have to stay so.

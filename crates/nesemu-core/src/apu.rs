@@ -6,6 +6,7 @@
 
 use crate::cpu::{CYCLE, Clock, IrqSource, NEVER, Wires};
 use crate::sound::Sound;
+use forge_state::{StateIo, Stateful};
 
 /// When the frame's interrupt comes after `$4017` is written. It is there for three cycles.
 const FRAME_IRQ: Clock = 29830 * CYCLE;
@@ -428,6 +429,43 @@ impl Apu {
             &mut self.dmc.enabled_at,
         ] {
             *at = at.saturating_sub(frame);
+        }
+    }
+}
+
+forge_state::state_fields!(Length { enabled, halted, count });
+forge_state::state_fields!(Dmc {
+    ctrl,
+    rate,
+    start,
+    length,
+    level,
+    address,
+    left,
+    byte,
+    playing,
+    bits,
+    load_at,
+    loaded_at,
+    abort_at,
+    enabled_at,
+});
+
+impl Stateful for Apu {
+    fn state(&mut self, io: &mut StateIo) {
+        io.io(&mut self.ctrl);
+        io.io(&mut self.step_at);
+        io.io(&mut self.step);
+        io.io(&mut self.irq_at);
+        io.io(&mut self.irq_repeat);
+        io.io(&mut self.irq_shown_until);
+        io.io(&mut self.phantom_until);
+        io.io(&mut self.lengths);
+        io.io(&mut self.sound);
+        io.io(&mut self.dmc_at);
+        io.io(&mut self.dmc);
+        if self.step > 3 || self.dmc.level > 0x7f || !RATES.contains(&(self.dmc.rate / CYCLE)) {
+            io.fail("the sound unit cannot be like this");
         }
     }
 }
