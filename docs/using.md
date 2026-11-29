@@ -1,0 +1,100 @@
+# Using nesemu
+
+## Starting a game
+
+Builds for Linux (x86-64) are on the
+[releases page](https://github.com/emuforge/nesemu/releases), one for each commit.
+A download has to be made executable first:
+
+```
+chmod +x nesemu-*.AppImage
+./nesemu-*.AppImage game.zip
+```
+
+A game is a `.nes` file, or a `.zip` file with one in it. It is only read. Its
+[header](hw/files.md) says which board it has, which console it is for, and what is
+plugged in. **When a header is wrong, the game can look wrong or not start.**
+
+## Keys
+
+| Key | What it does |
+|---|---|
+| Arrows, or `W` `A` `S` `D` | the D-pad |
+| `X`, `Z` | A, B |
+| `Enter`, `Backspace` | start, select |
+| `F1`, `Escape`, or a gamepad's guide button | the menu |
+| `F2`, `F4` | save a state, load a state |
+| `F6`, `F7` | choose the state's slot |
+| `Tab`, held | fast forward |
+| `F11`, `Alt`+`Enter`, or a double click | fullscreen |
+| `F12` | a screenshot |
+
+There is no double click while the mouse is a light gun or a paddle.
+
+On a gamepad, the D-pad or the left stick is the D-pad, the right button is A and
+the bottom one is B. Up to four gamepads can be used, and plugged in at any time.
+**The menu can change every button of a controller,** and the keys for the first
+player. It writes `controls.txt`, and deleting that file gives the defaults back.
+
+## Settings
+
+The menu has all of them, and keeps them in `settings.txt`.
+
+| Setting | Values |
+|---|---|
+| Fullscreen, VSync, Show FPS | on or off. VSync is off at first, as a console's rate is not quite a screen's |
+| Aspect | 4:3, 8:7, square dots, or the whole window |
+| Volume | 0 to 100% |
+| Plugged in | what the header says (Auto), two or four controllers, a light gun, a Power Pad or a paddle |
+
+`Reset game` turns the console off and on.
+
+## A light gun, a Power Pad or a paddle
+
+With `Plugged in` on Auto, a game whose header names one of these gets it. Choose it
+yourself when the header does not name it.
+
+| Device | How to use it |
+|---|---|
+| Light gun | point with the mouse. The left button is the trigger, and the right one shoots beside the screen |
+| Paddle | move the mouse. Its left button is the paddle's |
+| Power Pad | `7` `8` `9` `0`, `U` `I` `O` `P` and `J` `K` `L` `;` are its three rows |
+
+[Controllers and other devices](hw/input.md) has what is not emulated. Without its
+device, a game can wait for it, or ignore what you press.
+
+## Saves and savestates
+
+- **A game's own saves** are what a battery would have kept. They are written while
+  you play, and again when you quit.
+- **A savestate** is the whole console. There are ten slots for each game, and the
+  menu shows their pictures. Start from one with `--state`.
+
+**A savestate has the game's save in it too.** When that differs from the save you
+have, the save is first copied beside itself as `<id>.before-state-<n>.sav`, and the
+last ten copies are kept. A state from another game, from the other kind of
+console, or with damage in it is refused, and the game goes on as it was.
+
+On Linux, all of this is in `~/.local/share/nesemu`. Use `--data-dir` for another
+folder.
+
+## NTSC and PAL
+
+A game runs on a PAL console when its NES 2.0 header says that it is for PAL alone.
+It then has 50 frames a second instead of 60. Any other game runs on an NTSC
+console, and **so does a PAL game with an old header: it plays about a fifth too
+fast**. No setting changes that yet. [NTSC and PAL](hw/regions.md) has the details.
+
+## When something is wrong
+
+| What you see | What it can be |
+|---|---|
+| The game does not start, and a mapper is named | [its board](hw/mappers.md) is not emulated |
+| The picture scrolls or repeats wrongly | the header can have the name tables the other way around |
+| It plays too fast, with sound too high | a PAL game with an old header |
+| It ignores what you press | it may need a device that is not emulated, or another one in `Plugged in` |
+| *Kyuukyoku Harikiri Koushien* stops at a message | it has just made its save: quit, and start it again |
+
+To report something else, see the
+[harness](https://github.com/emuforge/harness/blob/main/guides/playbooks/report.md).
+Say which build it was (`--version`) and which game. Never attach the game.

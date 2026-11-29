@@ -2,6 +2,28 @@
 
 [nesemu](README.md)
 
+# Using and building
+
+- [Using nesemu](using.md)
 - [Status](status.md)
 - [Features](features.md)
 - [Development](development.md)
+- [Testing](testing.md)
+- [Releasing](releasing.md)
+
+# Design
+
+- [Architecture](architecture.md)
+- [Savestates](savestates.md)
+- [Adding a board](adding-a-board.md)
+
+# Hardware and formats
+
+- [The processor](hw/cpu.md)
+- [The picture](hw/ppu.md)
+- [Sound](hw/apu.md)
+- [NTSC and PAL](hw/regions.md)
+- [Game files and headers](hw/files.md)
+- [Controllers and other devices](hw/input.md)
+- [Cartridges by mapper](hw/mappers.md)
+- [Where it differs from its base](hw/differences.md)

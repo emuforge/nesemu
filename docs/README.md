@@ -1,8 +1,22 @@
 # nesemu
 
-A Nintendo Entertainment System emulator core in Rust, part of [emuforge](https://emuforge.org). These pages
-are for people who build it and work on it.
+A Nintendo Entertainment System and Famicom emulator in Rust, part of
+[emuforge](https://emuforge.org). It is a port of Nestopia, which
+[ATTRIBUTION.md](../ATTRIBUTION.md) credits, with changes where the hardware is
+known to do something else.
 
-- [Status](status.md): what works today
-- [Features](features.md): the base and the console's hardware, and what is there
-- [Development](development.md): how to build, check and test it
+**To play,** start with [Using nesemu](using.md). [Status](status.md) says what works
+and what does not, and the
+[compatibility pages](https://emuforge.org/emulators/nesemu/compatibility/) say what
+each game did.
+
+**To build it or work on it:**
+
+- [Development](development.md): build, run and check it
+- [Testing](testing.md): what each test can show, and what it cannot
+- [Architecture](architecture.md): how the core keeps time, and how boards fit in
+- [Adding a board](adding-a-board.md): from its documentation to its games
+- [Cartridges by mapper](hw/mappers.md): every board that is here, and what it lacks
+
+You need your own games. None are here, and no BIOS or other file of the
+console's maker is needed.

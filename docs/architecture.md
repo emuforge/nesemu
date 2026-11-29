@@ -1,0 +1,89 @@
+# Architecture
+
+## The parts
+
+| Part | What it is |
+|---|---|
+| `crates/nesemu-core` | the console. It has no window, sound device, gamepad, clock or files, and no `unsafe` |
+| `apps/nesemu` | the app. Its window, sound, files, states and menu are from [forge](https://github.com/emuforge/forge) (`forge-app`, `forge-menu`) |
+| `apps/nesemu-lab` | [the compatibility lab](../apps/nesemu-lab/README.md), without a window |
+
+A front end loads a game with `console::load`, and then uses the `Nes` trait: it
+gives `run_frame` an `Input`, and takes the picture and the sound that the frame
+made. `rate` says how many frames there are in a second. **The same game, input and
+first memory give the same output on every machine.** emuforge's shared interface
+for cores and its libretro layer are not here yet ([Status](status.md)).
+
+Inside the core:
+
+| File | What is in it |
+|---|---|
+| `cpu.rs` | the processor, and `Wires`: the time, the interrupt lines and the console's memory |
+| `ppu.rs`, `palette.rs` | the picture, and its colours |
+| `apu.rs`, `sound.rs` | the sound unit as a program sees it, and what is heard |
+| `console.rs` | what is at each address, DMA, frames, loading a game and savestates |
+| `board.rs` | headers, the `Board` trait, NROM and PAL |
+| `boards.rs`, `boards/` | all other boards |
+| `input.rs` | what can be plugged in |
+
+## Time
+
+Time is counted in **master clocks since the frame began**. On NTSC a cycle of the
+processor is 12 of them and a dot of the picture is 4. On PAL they are 16 and 5.
+
+**The processor goes first, and the rest catches up.** The PPU stands still until
+something could see it: a read or write of its registers, a change of the banks that
+it sees, or the frame's end. It then runs dot by dot to that moment. This is the
+base's model, and `cpu.rs` follows it access by access, as what matters is *when* in
+an instruction each access happens.
+
+**Catching up too often is wrong too.** Games can differ when the PPU catches up at
+a write that cannot change what it sees. So `before_write` says, for each write,
+whether it has to, and how many dots further. Three games with Jaleco boards showed
+this: they differed from the base until the PPU caught up only for writes that
+change the patterns.
+
+## Boards
+
+A board is a type parameter of the console, so that most boards get code of their
+own, with direct calls. Constants of the `Board` trait turn on what only some need:
+
+| Constant | For boards that | Example |
+|---|---|---|
+| `WATCHES` | see the PPU's addresses, so that it keeps up after each instruction | MMC3 |
+| `COUNTS` | count the processor's cycles | FME-7, VRC4 |
+| `SEES_PPU` | have to know what the PPU is doing | MMC5 |
+
+Most boards only switch banks. They are a `Mapper` in `Banked<M>`, which has the
+memory, the banks, the name tables and the battery. Namco 163, MMC5, NROM and QTa do
+more than that, and are a `Board` themselves.
+
+### Which boards share code
+
+A copy of the whole console for each board, and another for PAL, makes the app large
+and its build slow. **So boards that few games have share code** (`boards/shared.rs`),
+and are called through a pointer. There is one copy for those that count cycles, and
+one for those that do not. These have their own:
+
+- the boards that most games have;
+- every board that watches the PPU, as a call at each of its addresses was clearly
+  slower;
+- MMC2 and Sunsoft-4, which are asked something at each read (`Mapper::READS`);
+- FME-7, whose games were slower when it was shared.
+
+A mapper that watches the PPU or has `READS` cannot be shared: that does not
+compile. **Measure before you share another one, or give one code of its own.**
+
+### PAL
+
+`Pal<B>` puts any board in a PAL console. `CYCLE` and `DOT` are then PAL's when the
+code is compiled, so an NTSC game never has to ask which console it is in. Code that
+all boards share, such as a counter of cycles, reads them from `Wires` instead.
+Sound takes its tables when the console is made.
+
+## Pictures and sound
+
+The picture is 256 by 240 values. Each has a colour in 6 bits, and above it the 3
+bits that tint the whole picture. `palette.rs` makes red, green and blue of them.
+There is one channel of sound, with 48,000 samples a second. Its times are whole
+numbers, so every machine makes the same samples.
