@@ -14,7 +14,8 @@ next.
   header says, or what the menu says.
 - **The app:** it opens a `.nes` file, or a `.zip` with one. It has a menu,
   settings, buttons that can be changed, fullscreen, screenshots, fast forward and
-  ten savestate slots with pictures. Most of that is forge's, and works as in xbemu.
+  ten savestate slots with pictures. Most of that is forge's, and works as in xbemu. The menu can choose NTSC,
+  PAL or Dendy.
   It was run on Linux with Wayland and with X11. Gamepads were not tried in the menu.
 - **Savestates** are checked on games, and
   [older ones are still read](savestates.md). A state has the game's save in it too.
@@ -32,7 +33,6 @@ emuforge.org. **A game that started there was not played by anybody.**
 | Sound of VRC7, MMC5 and 5B, and Jaleco's speech | [a few, and their other sound is there](hw/apu.md#cartridges-with-sound) |
 | Famicom devices, such as paddles, mats, keyboards and the tablet | [those made for them](hw/input.md#what-is-not-emulated) |
 | A barcode reader (Datach), and a microphone (Karaoke Studio) | their games start |
-| A setting for the region | PAL games with an old header, which run too fast |
 | A list of wrong headers | [a few games](hw/files.md#when-the-header-is-wrong) |
 | Mapper 185 without a submapper | files in the old format |
 | Disk games and other file formats, and files without a header | all of them |

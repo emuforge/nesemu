@@ -33,8 +33,9 @@ is the same. No game that was compared needs it.
 | NES 2.0, for both NTSC and PAL | NTSC |
 | the old format (iNES) | NTSC, also for PAL games, as its region flags are not used |
 
-A front end can choose another one with `console::load_in`. **The app has no setting
-for it yet.** The app and the lab both keep the console's own rate.
+A front end can choose another one with `console::load_in`. In the app, that is the
+setting `Region`, which is used after a reset. The lab goes by the header. Both keep
+the console's own rate.
 
 ## How they were checked
 

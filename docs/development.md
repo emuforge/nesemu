@@ -8,8 +8,8 @@ cargo test --workspace
 tools/check.sh          # everything CI runs; before every push
 ```
 
-The menu, savestates and most of the app are forge's, at the commit that the
-`Cargo.toml` files name (`rev`). To change forge and nesemu together, use forge by
+The app, its menu and savestates are forge's, at the commit that the `Cargo.toml`
+files name (`rev`, the same in all of them). To change forge and nesemu together, use forge by
 its path while you work, and push forge first.
 
 On Linux, the app needs the development files of ALSA and udev (`libasound2-dev`

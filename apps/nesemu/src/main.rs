@@ -1,829 +1,330 @@
-//! nesemu's standalone mode: forge's window, sound, menu and keys around the core, and a
-//! command line.
-//!
-//! Everything but the sound device's callback is on one thread. It wakes once a frame, at the
-//! console's own rate. While the menu is open, it does so only to look at gamepads, and draws
-//! only what has changed.
+//! nesemu's standalone mode. The app is forge's: this says what the NES is, and joins its core
+//! to it.
 #![forbid(unsafe_code)]
 
-mod args;
-mod controls;
-mod settings;
-
-use std::path::PathBuf;
 use std::process::ExitCode;
-use std::time::{Duration, Instant};
 
-use forge_app::audio::Audio;
-use forge_app::basics::{self, Action, Clicks, Line, Rate};
-use forge_app::files::{self, Battery};
-use forge_app::logger;
-use forge_app::overlay::{Change, Overlay};
-use forge_app::slots::Slots;
-use forge_app::video::Video;
-use forge_menu::{Menu, Navigator, Outcome, Press};
-use gilrs::{Button, EventType, GamepadId, Gilrs};
+use forge_app::standalone::{self, Button, Console, Emulator, PLAYERS, Pointer, Setting, Values};
 use nesemu_core::board::Cartridge;
 use nesemu_core::console::{self, Nes};
 use nesemu_core::input::{Controllers, Input};
+use nesemu_core::palette;
 use nesemu_core::ppu::{HEIGHT, WIDTH};
+use nesemu_core::region::Region;
 use nesemu_core::sound;
-use winit::application::ApplicationHandler;
-use winit::event::{ElementState, MouseButton, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
-use winit::window::WindowId;
 
-use args::{Command, Options};
-use controls::Controls;
-use settings::{CONTROLLERS, FULLSCREEN, QUIT, RESET, SHAPE, SHOW_FPS, Settings, VOLUME, VSYNC};
-
-/// How often the menu looks for new gamepads while there are none.
-const NO_GAMEPAD: Duration = Duration::from_millis(100);
-/// How often a save that changed is written, in frames.
-const KEEP_EVERY: u64 = 120;
-/// How many frames are run for each one shown, when they go fast.
-const FAST: u32 = 4;
-
-/// What the mouse does when it is a light gun or a paddle.
-#[derive(Default)]
-struct Mouse {
-    /// Where it is in the window, if it is there.
-    at: Option<(f64, f64)>,
-    /// Whether the left and the right button are held.
-    held: [bool; 2],
-    /// Whether they were pressed since the last frame, however short that was.
-    pressed: [bool; 2],
+const fn button(name: &'static str, pad: &'static str) -> Button {
+    Button { name, pad }
 }
 
-impl Mouse {
-    fn button(&mut self, button: usize, pressed: bool) {
-        self.held[button] = pressed;
-        self.pressed[button] |= pressed;
-    }
+/// By position, in the order of the core's bits. A is the right button, and B the bottom one.
+static BUTTONS: [Button; 8] = [
+    button("a", "east"),
+    button("b", "south"),
+    button("select", "select"),
+    button("start", "start"),
+    button("up", "up"),
+    button("down", "down"),
+    button("left", "left"),
+    button("right", "right"),
+];
 
-    /// Adds what it does to the players' input, when it is at this dot of the picture.
-    fn add_to(&mut self, input: &mut Input, dot: Option<(i32, i32)>) {
-        let pressed = std::mem::take(&mut self.pressed);
-        let [left, right] = [0, 1].map(|i| pressed[i] || self.held[i]);
-        input.trigger = left || right;
-        input.aim = dot
-            .filter(|_| !right)
-            .and_then(|(x, y)| Some((x.try_into().ok()?, y.try_into().ok()?)))
-            .filter(|&(_, y): &(u8, u8)| usize::from(y) < HEIGHT);
-        // The whole picture is the whole way of the paddle.
-        let across = dot.map_or(WIDTH as i32 / 2, |(x, _)| x.clamp(0, WIDTH as i32 - 1));
-        input.paddle = (32 + across * 144 / (WIDTH as i32 - 1)) as u8;
-        input.paddle_button = left;
+/// The Power Pad's buttons 1 to 12, by where the keys are: three rows of four, as on the mat.
+const MAT: [&str; 12] = [
+    "Digit7",
+    "Digit8",
+    "Digit9",
+    "Digit0",
+    "KeyU",
+    "KeyI",
+    "KeyO",
+    "KeyP",
+    "KeyJ",
+    "KeyK",
+    "KeyL",
+    "Semicolon",
+];
+
+const REGION: usize = 0;
+const CONTROLLERS: usize = 1;
+const DOTS: usize = 2;
+
+static SETTINGS: [Setting; 3] = [
+    Setting {
+        name: "region",
+        label: "Region",
+        // "Auto" is what the game's header says, here and below.
+        values: Values::Choice(&["Auto", "NTSC", "PAL", "Dendy"]),
+        default: 0,
+        // It is which console it is.
+        at_reset: true,
+    },
+    Setting {
+        name: "controllers",
+        label: "Plugged in",
+        values: Values::Choice(&["Auto", "Two", "Four", "Light gun", "Power Pad", "Paddle"]),
+        default: 0,
+        at_reset: false,
+    },
+    Setting {
+        name: "dots",
+        label: "Square dots",
+        // A dot of an NTSC picture is 8:7 on a television. It is for the aspect "Square".
+        values: Values::Choice(&["1:1", "8:7"]),
+        default: 0,
+        at_reset: false,
+    },
+];
+
+static NESEMU: Emulator = Emulator {
+    name: "nesemu",
+    version: env!("CARGO_PKG_VERSION"),
+    commit: option_env!("EMUFORGE_BUILD_COMMIT"),
+    files: &["nes"],
+    buttons: &BUTTONS,
+    settings: &SETTINGS,
+    help: "\
+Keys: arrows or W A S D, X (A), Z (B), Enter (start), Backspace (select)
+Gamepad: D-pad or left stick, right button (A), bottom button (B), start, select
+What is plugged in is what the game's header says, or what the menu says:
+  Light gun           the mouse: left button, or right to shoot beside the screen
+  Paddle              the mouse, and its left button
+  Power Pad           7 8 9 0, U I O P and J K L ; are its three rows
+  There is no double click while the mouse is one of these.",
+    load: |game, settings| Ok(Box::new(Game::load(game, settings)?)),
+};
+
+/// The console that a value of the setting is, unless it is the header's.
+fn region(value: i32) -> Option<Region> {
+    match value {
+        1 => Some(Region::Ntsc),
+        2 => Some(Region::Pal),
+        3 => Some(Region::Dendy),
+        _ => None,
     }
 }
-struct App {
-    options: Options,
-    /// The game's name.
-    name: String,
-    data_dir: PathBuf,
-    game: Vec<u8>,
+
+/// What a value of the setting plugs in. `made_for` is what the header says.
+fn controllers(value: i32, made_for: Controllers) -> Controllers {
+    match value {
+        1 => Controllers::Two,
+        2 => Controllers::Four,
+        3 => Controllers::LightGun,
+        4 => Controllers::PowerPad,
+        5 => Controllers::Paddle,
+        _ => made_for,
+    }
+}
+
+/// Makes the mouse what a light gun and a paddle do.
+fn point(input: &mut Input, Pointer { dot, buttons: [left, right] }: Pointer) {
+    input.trigger = left || right;
+    // The right button shoots beside the screen.
+    input.aim = dot
+        .filter(|_| !right)
+        .and_then(|(x, y)| Some((x.try_into().ok()?, y.try_into().ok()?)))
+        .filter(|&(_, y): &(u8, u8)| usize::from(y) < HEIGHT);
+    // The whole picture is the whole way of the paddle.
+    let last = WIDTH as i32 - 1;
+    let across = dot.map_or(WIDTH as i32 / 2, |(x, _)| x.clamp(0, last));
+    input.paddle = (32 + across * 144 / last) as u8;
+    input.paddle_button = left;
+}
+
+struct Game {
     nes: Box<dyn Nes>,
-    battery: Option<Battery>,
-    slots: Slots,
-    /// The game's id.
-    id: String,
-    slot: usize,
-    /// What is used now, and what the file has: the command line changes only the first.
-    settings: Settings,
-    saved: Settings,
-    controls: Controls,
-    menu: Menu,
-    navigator: Navigator,
-    navigated: Instant,
-    /// What gamepads held for the menu, when it was last looked at.
-    nav: u8,
-    clicks: Clicks,
-    mouse: Mouse,
-    /// What the game is made for.
+    /// The game without its header, which can be corrected.
+    data: Vec<u8>,
+    board: String,
     made_for: Controllers,
-    keys: Vec<KeyCode>,
-    modifiers: ModifiersState,
-    gamepads: Option<Gilrs>,
-    /// Which gamepad each player has.
-    players: [Option<GamepadId>; 4],
-    /// The buttons that the game does not see until they are let go, as they were the menu's.
-    /// They are taken when the next frame begins.
-    hidden: [u8; 4],
-    hide: bool,
-    audio: Option<Audio>,
-    video: Option<Video>,
-    colors: [[u8; 4]; 512],
-    rgba: Vec<u8>,
-    line: Line,
-    overlay: Overlay,
-    rate: Rate,
-    next: Instant,
-    frames: u64,
-    late: u64,
-    fast: bool,
-    quit: bool,
-    failed: bool,
+    wide_dots: bool,
+    /// What the devices do. The controllers' buttons come with each frame.
+    input: Input,
+    colors: Box<[[u8; 4]; 512]>,
+    /// The sound of the last frame, which has one channel, for both sides.
+    sound: Vec<i16>,
 }
 
-impl App {
-    /// What each player holds.
-    fn buttons(&self) -> [u8; 4] {
-        let keys = self.keys.iter().fold(0, |all, &key| all | self.controls.key(key));
-        let mut buttons = [keys, 0, 0, 0];
-        if let Some(gamepads) = &self.gamepads {
-            for (buttons, id) in buttons.iter_mut().zip(self.players) {
-                if let Some(pad) = id.and_then(|id| gamepads.connected_gamepad(id)) {
-                    *buttons |= self.controls.gamepad(&pad);
-                }
-            }
+impl Game {
+    fn load(game: &[u8], settings: &[i32]) -> Result<Self, String> {
+        let cartridge = Cartridge::read(game).map_err(|e| e.to_string())?;
+        let nes = console::load_in(game, 0, region(settings[REGION]));
+        let nes = nes.map_err(|e| e.to_string())?;
+        let mut game = Self {
+            made_for: nes.controllers(),
+            nes,
+            data: game.get(16..).unwrap_or_default().to_vec(),
+            board: format!("{}, mapper {}", cartridge.board(), cartridge.mapper),
+            wide_dots: false,
+            input: Input::default(),
+            colors: Box::new(palette::colors().map(|[r, g, b]| [r, g, b, 0xff])),
+            sound: Vec::new(),
+        };
+        for setting in [CONTROLLERS, DOTS] {
+            game.set(setting, settings[setting]);
         }
-        buttons
+        point(&mut game.input, Pointer::default());
+        Ok(game)
+    }
+}
+
+impl Console for Game {
+    fn data(&self) -> Vec<u8> {
+        self.data.clone()
     }
 
-    fn run_frame(&mut self) {
-        let held = self.buttons();
-        if std::mem::take(&mut self.hide) {
-            self.hidden = held;
-        }
-        let mut seen = [0; 4];
-        for i in 0..4 {
-            self.hidden[i] &= held[i];
-            seen[i] = held[i] & !self.hidden[i];
-        }
-        let mut input = Input { pads: seen, ..Input::default() };
-        let mat = controls::MAT.iter().enumerate().filter(|(_, key)| self.keys.contains(key));
-        input.mat = mat.fold(0, |all, (i, _)| all | 1 << i);
-        let dot = self.mouse.at.zip(self.video.as_ref()).map(|(at, video)| video.dot_at(at));
-        self.mouse.add_to(&mut input, dot);
-        for _ in 0..if self.fast { FAST } else { 1 } {
-            self.nes.run_frame(input);
-        }
-        self.frames += 1;
-        if let Some(audio) = &mut self.audio {
-            audio.play(self.nes.sound());
-        }
-        for (out, &dot) in self.rgba.as_chunks_mut::<4>().0.iter_mut().zip(self.nes.picture()) {
-            *out = self.colors[usize::from(dot & 511)];
-        }
-        if self.rate.frame(Instant::now())
-            && let Some(video) = &self.video
-        {
-            video.window.set_title(&basics::window_title("nesemu", &self.name, self.rate.fps));
-        }
-        self.update_overlay();
-        if let Some(video) = &self.video {
-            video.show(Some(&self.rgba));
-        }
-        if self.options.screenshot_at == Some(self.frames) {
-            self.screenshot();
-        }
-        if self.frames.is_multiple_of(KEEP_EVERY) {
-            self.keep_battery();
-        }
+    fn about(&self) -> (&'static str, String) {
+        ("Board", self.board.clone())
     }
 
-    /// Brings what is over the picture up to date, and says whether it changed.
-    fn update_overlay(&mut self) -> bool {
-        let Some(video) = &mut self.video else { return false };
-        let fps = self.settings.is_on(SHOW_FPS).then_some(self.rate.fps);
-        let line = self.line.text(Instant::now(), fps);
-        match self.overlay.update(&mut self.menu, &line, video.overlay_size()) {
-            Change::None => return false,
-            Change::Hide => video.set_overlay(None),
-            Change::Show(pixels, size) => video.set_overlay(Some((pixels, size))),
-        }
-        true
+    fn run_frame(&mut self, held: [u16; PLAYERS]) {
+        self.nes.run_frame(Input { pads: held.map(|buttons| buttons as u8), ..self.input });
+        self.sound.clear();
+        self.sound.extend(self.nes.sound().iter().flat_map(|&sample| [sample; 2]));
     }
 
-    /// Shows what has changed while the game is paused.
-    fn refresh(&mut self) {
-        if self.menu.is_open()
-            && self.update_overlay()
-            && let Some(video) = &self.video
-        {
-            video.show(None);
-        }
-    }
-
-    /// Shows the last picture again, as the window has changed.
-    fn redraw(&mut self) {
-        self.update_overlay();
-        if let Some(video) = &self.video {
-            video.show(None);
-        }
-    }
-
-    fn say(&mut self, what: impl Into<String>) {
-        self.line.say(what, Instant::now());
-    }
-
-    fn keep_battery(&mut self) {
-        if let (Some(battery), Some(now)) = (&mut self.battery, self.nes.battery()) {
-            battery.keep(now);
-        }
-    }
-
-    /// Writes one of the app's own files.
-    fn keep(&mut self, name: &str, text: &str) {
-        if let Err(e) = files::replace(&self.data_dir.join(name), text.as_bytes()) {
-            log::warn!(target: "app", "cannot write {name}: {e}");
-            self.say(format!("cannot write {name}"));
-        }
-    }
-
-    fn poll_gamepads(&mut self) {
-        let mut toggle = false;
-        // A button that was just made one of the console's is not a press in the menu as well.
-        let mut taken = false;
-        let mut held = 0;
-        let mut pressed = Vec::new();
-        if let Some(gamepads) = &mut self.gamepads {
-            while let Some(event) = gamepads.next_event() {
-                match event.event {
-                    EventType::ButtonPressed(Button::Mode, _) => toggle = !toggle,
-                    EventType::ButtonPressed(button, _) => pressed.push(button),
-                    EventType::Disconnected => {
-                        for player in self.players.iter_mut().filter(|p| **p == Some(event.id)) {
-                            *player = None;
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            for (id, pad) in gamepads.gamepads() {
-                held |= basics::gamepad_nav(&pad, self.nav);
-                if !self.players.contains(&Some(id))
-                    && let Some(free) = self.players.iter_mut().find(|p| p.is_none())
-                {
-                    *free = Some(id);
-                }
-            }
-        }
-        if let Some((button, 0)) = self.menu.listens()
-            && let Some(&to) = pressed.first()
-        {
-            taken = true;
-            if self.controls.set_pad(button, to) {
-                self.controls_changed();
-            }
-        }
-        // It is told what is held while the menu is closed, too.
-        let since = self.navigated.elapsed();
-        self.navigated = Instant::now();
-        self.nav = held;
-        let press = self.navigator.update(held, since);
-        if toggle {
-            self.toggle_menu();
-        } else if let Some(press) = press
-            && !taken
-        {
-            self.press(press);
-        }
-    }
-
-    fn toggle_menu(&mut self) {
-        if self.menu.listens().is_some() {
-            return self.menu.heard();
-        }
-        if self.menu.is_open() {
-            return self.press(Press::Close);
-        }
-        self.show_slots();
-        self.menu.set_fps(self.rate.fps);
-        self.menu.open();
-        self.keep_battery();
-        if let Some(audio) = &self.audio {
-            audio.pause(true);
-        }
-        self.refresh();
-    }
-
-    fn show_slots(&mut self) {
-        self.menu.set_slots(self.slots.shown(), "");
-    }
-
-    /// The menu has closed, and the game goes on.
-    fn resume(&mut self) {
-        self.hide = true;
-        self.mouse = Mouse { at: self.mouse.at, ..Mouse::default() };
-        self.next = Instant::now();
-        self.rate.restart(self.next);
-        if let Some(audio) = &self.audio {
-            audio.pause(false);
-        }
-    }
-
-    fn press(&mut self, press: Press) {
-        let was_open = self.menu.is_open();
-        let outcome = self.menu.press(press);
-        if was_open && !self.menu.is_open() {
-            self.resume();
-        }
-        match outcome {
-            Outcome::None | Outcome::Closed | Outcome::Listen(..) => {}
-            Outcome::Changed(setting, value) => self.set(setting, value),
-            Outcome::Save(slot) => {
-                self.slot = slot;
-                self.save_state();
-            }
-            Outcome::Load(slot) => {
-                self.slot = slot;
-                self.load_state();
-            }
-            Outcome::Do(RESET) => self.reset(),
-            Outcome::Do(QUIT) => self.quit = true,
-            Outcome::Do(_) => {}
-            Outcome::DefaultControls => {
-                if let Ok(defaults) = Controls::read("") {
-                    self.controls = defaults;
-                    self.controls_changed();
-                }
-            }
-        }
-        self.refresh();
-    }
-
-    fn controls_changed(&mut self) {
-        self.menu.heard();
-        self.menu.set_controls(self.controls.shown());
-        let text = self.controls.write();
-        self.keep("controls.txt", &text);
-    }
-
-    /// Changes a setting, and keeps it.
-    fn set(&mut self, setting: usize, value: i32) {
-        self.settings.0[setting] = value;
-        self.apply(setting);
-        if self.saved.0[setting] != value {
-            self.saved.0[setting] = value;
-            let text = self.saved.write();
-            self.keep("settings.txt", &text);
-        }
-    }
-
-    fn apply(&mut self, setting: usize) {
-        let value = self.settings.0[setting];
-        match (setting, &mut self.video, &mut self.audio) {
-            (FULLSCREEN, Some(video), _) => video.set_fullscreen(value != 0),
-            (SHAPE, Some(video), _) => {
-                video.set_shape(self.settings.shape());
-                self.redraw();
-            }
-            (VSYNC, Some(video), _) => video.set_vsync(value != 0),
-            (VOLUME, _, Some(audio)) => audio.set_volume(value as u8),
-            (CONTROLLERS, ..) => self.plug_in(),
-            _ => {}
-        }
-    }
-
-    fn plug_in(&mut self) {
-        self.nes.plug_in(self.settings.controllers(self.made_for));
-    }
-
-    /// Whether the game uses the mouse. Then there is no double click, in the menu either.
     fn uses_mouse(&self) -> bool {
         matches!(self.nes.controllers(), Controllers::LightGun | Controllers::Paddle)
     }
 
-    /// Turns the console off and on. What the battery keeps stays.
-    fn reset(&mut self) {
-        match console::load(&self.game, 0) {
-            Ok(mut nes) => {
-                if let Some(kept) = self.nes.battery() {
-                    nes.load_battery(kept);
-                }
-                self.nes = nes;
-                self.plug_in();
-            }
-            Err(e) => self.say(e.to_string()),
-        }
+    fn set_pointer(&mut self, pointer: Pointer) {
+        point(&mut self.input, pointer);
     }
 
-    fn save_state(&mut self) {
-        let (slot, state) = (self.slot, self.nes.save());
-        match self.slots.save(slot, &state, (WIDTH as u32, HEIGHT as u32), &self.rgba) {
-            Ok(()) => {
-                log::info!(target: "state", "state saved to slot {slot}");
-                self.say(format!("Saved to slot {slot}"));
-            }
-            Err(e) => {
-                log::warn!(target: "state", "slot {slot} not saved: {e}");
-                self.say(format!("Slot {slot} not saved"));
-            }
-        }
-        // They are read from the disk, so only when they are seen.
-        if self.menu.is_open() {
-            self.show_slots();
-        }
+    fn keys(&self) -> &'static [&'static str] {
+        &MAT
     }
 
-    /// Goes on from a state, and says whether the battery had another save. It is the state's
-    /// from now on, as the game works with that memory too, and the one before is kept.
-    fn go_on_from(&mut self, state: &[u8]) -> Result<bool, String> {
-        let before = self.nes.battery().map(<[u8]>::to_vec);
-        let undo = self.nes.save();
-        self.nes.load(state)?;
-        let (Some(before), Some(battery)) = (before, &self.battery) else { return Ok(false) };
-        if self.nes.battery() == Some(&*before) {
-            return Ok(false);
-        }
-        if let Err(e) = battery.back_up(&before) {
-            self.nes.load(&undo)?;
-            return Err(format!("the save cannot be kept: {e}"));
-        }
-        Ok(true)
+    fn set_keys(&mut self, held: u32) {
+        self.input.mat = held as u16;
     }
 
-    fn load_state(&mut self) {
-        let slot = self.slot;
-        match self.slots.load(slot).and_then(|state| self.go_on_from(&state)) {
-            Ok(differs) => {
-                log::info!(target: "state", "state loaded from slot {slot}");
-                let note = if differs { " (saved games differ)" } else { "" };
-                self.say(format!("Loaded slot {slot}{note}"));
-                // It is seen behind the menu too.
-                if let Some((size, rgba)) = self.slots.picture(slot)
-                    && size == (WIDTH as u32, HEIGHT as u32)
-                {
-                    self.rgba = rgba;
-                    if let Some(video) = &self.video {
-                        video.show(Some(&self.rgba));
-                    }
-                }
-            }
-            Err(why) => {
-                log::warn!(target: "state", "slot {slot} not loaded: {why}");
-                self.say(format!("Slot {slot}: {why}"));
-            }
-        }
+    fn picture(&self, rgba: &mut Vec<u8>) -> (u32, u32) {
+        rgba.clear();
+        let color = |&dot: &u16| self.colors[usize::from(dot & 511)];
+        rgba.extend(self.nes.picture().iter().flat_map(color));
+        (WIDTH as u32, HEIGHT as u32)
     }
 
-    fn choose_slot(&mut self, forward: bool) {
-        self.slot = basics::step_slot(self.slot, forward);
-        self.say(basics::slot_message(self.slot, self.slots.is_used(self.slot)));
+    fn square(&self) -> f64 {
+        let dot = if self.wide_dots { 8.0 / 7.0 } else { 1.0 };
+        WIDTH as f64 / HEIGHT as f64 * dot
     }
 
-    /// Saves what is in the window: the picture, and what is over it.
-    fn screenshot(&mut self) {
-        let Some((size, rgb)) = self.video.as_ref().and_then(Video::capture) else { return };
-        let default = || self.data_dir.join("screenshots");
-        let folder = self.options.screenshot_dir.clone().unwrap_or_else(default);
-        let name = format!("nesemu-{}-{:06}", &self.id[..8], self.frames);
-        match files::screenshot(&folder, &name, size, &rgb) {
-            Ok(path) => log::info!(target: "app", "screenshot {}", path.display()),
-            Err(e) => {
-                log::warn!(target: "app", "no screenshot: {e}");
-                self.say("No screenshot");
-            }
-        }
+    fn sound(&self) -> &[i16] {
+        &self.sound
     }
 
-    fn toggle_fullscreen(&mut self) {
-        let full = i32::from(!self.video.as_ref().is_some_and(Video::is_fullscreen));
-        self.set(FULLSCREEN, full);
-        self.menu.set_value(FULLSCREEN, full);
+    fn sound_rate(&self) -> f64 {
+        sound::RATE.into()
     }
 
-    /// The app's own keys work while the menu is open, too.
-    fn act(&mut self, action: Action) {
-        match action {
-            Action::Menu => self.toggle_menu(),
-            Action::SaveState => self.save_state(),
-            Action::LoadState => self.load_state(),
-            Action::SlotBefore => self.choose_slot(false),
-            Action::NextSlot => self.choose_slot(true),
-            Action::Fullscreen => self.toggle_fullscreen(),
-            Action::Screenshot => self.screenshot(),
-        }
-        self.refresh();
+    fn frame_rate(&self) -> f64 {
+        self.nes.rate()
     }
 
-    fn key(&mut self, key: KeyCode, pressed: bool, repeat: bool) {
-        let listens = self.menu.listens();
-        let action = basics::action(key, self.modifiers).filter(|_| listens.is_none());
-        // What is held is followed in the menu too, so that it can be hidden after it. The
-        // game never sees a press that is the app's.
-        if !repeat {
-            self.keys.retain(|held| *held != key);
-            if pressed && action.is_none() {
-                self.keys.push(key);
-            }
-            if key == KeyCode::Tab {
-                self.fast = pressed;
-            }
-        }
-        if !pressed {
-            return;
-        }
-        if let Some((button, device)) = listens {
-            if repeat {
-                return;
-            }
-            if matches!(key, KeyCode::Escape | KeyCode::F1) {
-                self.menu.heard();
-            } else if device == 1 && self.controls.set_key(button, key) {
-                self.controls_changed();
-            }
-            return self.refresh();
-        }
-        if let Some(action) = action {
-            if !repeat {
-                self.act(action);
-            }
-        } else if self.menu.is_open()
-            && let Some(press) = basics::menu_press(key)
-        {
-            let moves = matches!(press, Press::Up | Press::Down | Press::Left | Press::Right);
-            if moves || !repeat {
-                self.press(press);
-            }
-        }
-    }
-}
-
-impl ApplicationHandler for App {
-    fn resumed(&mut self, events: &ActiveEventLoop) {
-        if self.video.is_some() {
-            return;
-        }
-        let title = format!("{} - nesemu", self.name);
-        let size = (WIDTH as u32, HEIGHT as u32);
-        match Video::new(events, &title, size, self.settings.is_on(FULLSCREEN)) {
-            Ok(video) => {
-                self.video = Some(video);
-                self.apply(SHAPE);
-                self.apply(VSYNC);
-            }
-            Err(e) => {
-                eprintln!("nesemu: cannot open a window: {e}");
-                self.failed = true;
-                events.exit();
-            }
-        }
-        self.next = Instant::now();
-    }
-
-    fn window_event(&mut self, events: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
-        match event {
-            WindowEvent::CloseRequested => events.exit(),
-            WindowEvent::Resized(size) => {
-                if let Some(video) = &self.video {
-                    video.resize(size.width, size.height);
-                }
-                self.redraw();
-            }
-            WindowEvent::RedrawRequested => self.redraw(),
-            WindowEvent::CursorMoved { position, .. } => {
-                self.clicks.moved(position.x, position.y);
-                self.mouse.at = Some((position.x, position.y));
-            }
-            WindowEvent::CursorLeft { .. } => self.mouse.at = None,
-            WindowEvent::MouseInput { state, button, .. } => {
-                let pressed = state == ElementState::Pressed;
-                match button {
-                    // Two quick shots are not a double click.
-                    MouseButton::Left if pressed && !self.uses_mouse() => {
-                        if self.clicks.pressed(Instant::now()) {
-                            self.act(Action::Fullscreen);
-                        }
-                    }
-                    // A press in the menu is forgotten when it closes.
-                    MouseButton::Left => self.mouse.button(0, pressed),
-                    MouseButton::Right => self.mouse.button(1, pressed),
-                    _ => {}
-                }
-            }
-            WindowEvent::ModifiersChanged(new) => self.modifiers = new.state(),
-            // Keys that are let go in another window are never heard of here.
-            WindowEvent::Focused(false) => {
-                self.keys.clear();
-                self.mouse.held = [false; 2];
-                self.fast = false;
-            }
-            WindowEvent::KeyboardInput { event, .. } => {
-                if let PhysicalKey::Code(key) = event.physical_key {
-                    self.key(key, event.state == ElementState::Pressed, event.repeat);
-                }
-            }
+    fn set(&mut self, setting: usize, value: i32) {
+        match setting {
+            CONTROLLERS => self.nes.plug_in(controllers(value, self.made_for)),
+            DOTS => self.wide_dots = value == 1,
             _ => {}
         }
     }
 
-    fn about_to_wait(&mut self, events: &ActiveEventLoop) {
-        if self.video.is_none() {
-            return;
-        }
-        let now = Instant::now();
-        if now >= self.next {
-            let frame = Duration::from_secs_f64(1.0 / self.nes.rate());
-            self.poll_gamepads();
-            if self.menu.is_open() {
-                self.refresh();
-                let gamepad = self.players.iter().any(Option::is_some);
-                self.next = now + if gamepad { frame } else { NO_GAMEPAD };
-            } else {
-                self.run_frame();
-                self.next += frame;
-                // After a long stop, it does not run fast to catch up.
-                if now > self.next + 2 * frame {
-                    self.late += 1;
-                    self.next = now + frame;
-                }
-            }
-        }
-        if self.quit || self.options.frames.is_some_and(|last| self.frames >= last) {
-            return events.exit();
-        }
-        events.set_control_flow(ControlFlow::WaitUntil(self.next));
+    fn save_state(&mut self) -> Vec<u8> {
+        self.nes.save()
     }
-}
 
-fn start(options: Options) -> Result<bool, String> {
-    let data_dir = options.data_dir.clone().or_else(|| files::default_data_dir("nesemu"));
-    let data_dir = data_dir.ok_or("there is no home folder: use --data-dir")?;
-    let game = files::read_game(&options.game, &["nes"])?;
-    let mut nes = console::load(&game, 0).map_err(|e| e.to_string())?;
-    let made_for = nes.controllers();
-    let id = files::game_id(game.get(16..).unwrap_or_default());
-    let save = data_dir.join("saves").join(format!("{id}.sav"));
-    let battery = match nes.battery().map(<[u8]>::to_vec) {
-        Some(now) => Some(Battery::open(save, &now, |kept| nes.load_battery(kept))?),
-        None => None,
-    };
-    let path = data_dir.join("controls.txt");
-    if !path.exists()
-        && let Err(e) = files::replace(&path, controls::DEFAULTS.as_bytes())
-    {
-        log::warn!(target: "app", "cannot write {}: {e}", path.display());
+    fn load_state(&mut self, state: &[u8]) -> Result<(), String> {
+        self.nes.load(state)
     }
-    let text = std::fs::read_to_string(&path).unwrap_or_default();
-    let controls = Controls::read(&text).map_err(|e| format!("{}, {e}", path.display()))?;
-    // An old version is kept as the new one, so that it is brought up to date only once.
-    if text.contains("controls, version 1.")
-        && let Err(e) = files::replace(&path, controls.write().as_bytes())
-    {
-        log::warn!(target: "app", "cannot write {}: {e}", path.display());
+
+    fn battery(&self) -> Option<&[u8]> {
+        self.nes.battery()
     }
-    let text = std::fs::read_to_string(data_dir.join("settings.txt")).unwrap_or_default();
-    let mut saved = Settings::read(&text);
-    if options.fullscreen && !saved.is_on(FULLSCREEN) {
-        saved.0[FULLSCREEN] = 1;
-        if let Err(e) = files::replace(&data_dir.join("settings.txt"), saved.write().as_bytes()) {
-            log::warn!(target: "app", "cannot write settings.txt: {e}");
-        }
+
+    fn load_battery(&mut self, kept: &[u8]) -> bool {
+        self.nes.load_battery(kept)
     }
-    let mut settings = saved;
-    if let Some(volume) = options.volume {
-        settings.0[VOLUME] = volume.into();
-    }
-    let report = |what: &str, e: String| log::warn!(target: "app", "no {what}: {e}");
-    let audio =
-        Audio::open(sound::RATE, settings.0[VOLUME] as u8).map_err(|e| report("sound", e)).ok();
-    let gamepads = Gilrs::new().map_err(|e| report("gamepads", e.to_string())).ok();
-    let name = options.game.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-    let board = Cartridge::read(&game).map_err(|e| e.to_string())?;
-    let board = format!("{}, mapper {}", board.board(), board.mapper);
-    let mut menu = Menu::new("nesemu", &settings::MENU, &settings.0);
-    menu.set_status([("Title", name.clone()), ("Board", board)]);
-    menu.set_controls(controls.shown());
-    let events = EventLoop::new().map_err(|e| format!("there is no display: {e}"))?;
-    let now = Instant::now();
-    let mut app = App {
-        name,
-        slots: Slots::new(&data_dir, "nesemu", &id),
-        id,
-        data_dir,
-        game,
-        nes,
-        battery,
-        slot: 0,
-        settings,
-        saved,
-        controls,
-        menu,
-        navigator: Navigator::default(),
-        navigated: now,
-        nav: 0,
-        clicks: Clicks::default(),
-        mouse: Mouse::default(),
-        made_for,
-        keys: Vec::new(),
-        modifiers: ModifiersState::empty(),
-        gamepads,
-        players: [None; 4],
-        hidden: [0; 4],
-        hide: false,
-        audio,
-        video: None,
-        colors: nesemu_core::palette::colors().map(|[r, g, b]| [r, g, b, 0xff]),
-        rgba: vec![0; WIDTH * HEIGHT * 4],
-        line: Line::default(),
-        overlay: Overlay::default(),
-        rate: Rate::new(now),
-        next: now,
-        frames: 0,
-        late: 0,
-        fast: false,
-        quit: false,
-        failed: false,
-        options,
-    };
-    log::info!(target: "app", "{}", args::version());
-    log::info!(target: "core", "running '{}' ({})", app.name, &app.id[..8]);
-    if let Some(name) = app.options.state.clone() {
-        match app.slots.load_named(&name).and_then(|state| app.go_on_from(&state)) {
-            Ok(_) => log::info!(target: "state", "started from the savestate {name}"),
-            Err(why) => {
-                log::warn!(target: "state", "--state {name}: {why}; starting from the beginning");
-            }
-        }
-    }
-    app.plug_in();
-    let began = Instant::now();
-    let result = events.run_app(&mut app);
-    app.keep_battery();
-    if app.options.frames.is_some() {
-        let pads = app.players.iter().flatten().count();
-        eprintln!(
-            "nesemu: {} frames in {:.2} s, {} late; sound {}, {} gamepad(s), OpenGL error {:?}",
-            app.frames,
-            began.elapsed().as_secs_f64(),
-            app.late,
-            app.audio.as_ref().map_or("off".into(), |a| format!("short {} times", a.short())),
-            pads,
-            app.video.as_ref().and_then(Video::error),
-        );
-    }
-    result.map_err(|e| e.to_string())?;
-    Ok(!app.failed)
 }
 
 fn main() -> ExitCode {
-    let result = match args::parse(std::env::args_os().skip(1)) {
-        Ok(Command::Help) => {
-            print!("{}", args::USAGE);
-            return ExitCode::SUCCESS;
-        }
-        Ok(Command::Version) => {
-            println!("{}", args::version());
-            return ExitCode::SUCCESS;
-        }
-        Ok(Command::Run(options)) => {
-            logger::init(options.log);
-            start(options)
-        }
-        Err(e) => {
-            eprintln!("nesemu: {e}\n\n{}", args::USAGE);
-            return ExitCode::from(2);
-        }
-    };
-    match result {
-        Ok(true) => ExitCode::SUCCESS,
-        Ok(false) => ExitCode::FAILURE,
-        Err(e) => {
-            eprintln!("nesemu: {e}");
-            ExitCode::FAILURE
-        }
-    }
+    standalone::main(&NESEMU)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn input(mouse: &mut Mouse, dot: Option<(i32, i32)>) -> Input {
+    /// NROM, whose header says that it is for a light gun, and for PAL alone.
+    fn game() -> Vec<u8> {
+        let mut game = b"NES\x1a\x01\x01\0\x08\0\0\0\0\x01\0\0\x08".to_vec();
+        game.resize(16 + 0x4000 + 0x2000, 0xea);
+        game
+    }
+
+    fn pointer(dot: Option<(i32, i32)>, buttons: [bool; 2]) -> Input {
         let mut input = Input::default();
-        mouse.add_to(&mut input, dot);
+        point(&mut input, Pointer { dot, buttons });
         input
     }
 
     #[test]
-    fn a_click_between_two_frames_is_a_shot_in_one_of_them() {
-        let mut mouse = Mouse::default();
-        mouse.button(0, true);
-        mouse.button(0, false);
-        let shots = [(); 2].map(|()| input(&mut mouse, Some((10, 20))));
-        assert_eq!(shots.map(|shot| shot.trigger), [true, false]);
-        assert_eq!(shots.map(|shot| shot.aim), [Some((10, 20)); 2]);
-    }
-
-    #[test]
     fn the_gun_points_at_nothing_beside_the_picture_or_with_the_right_button() {
-        let mut mouse = Mouse::default();
         for dot in [None, Some((-1, 5)), Some((256, 5)), Some((5, -1)), Some((5, 240))] {
-            assert_eq!(input(&mut mouse, dot).aim, None, "{dot:?}");
+            assert_eq!(pointer(dot, [true, false]).aim, None, "{dot:?}");
         }
-        mouse.button(1, true);
-        let shot = input(&mut mouse, Some((10, 20)));
-        assert_eq!((shot.trigger, shot.aim, shot.paddle_button), (true, None, false));
+        let shot = pointer(Some((10, 20)), [true, false]);
+        assert_eq!((shot.trigger, shot.aim, shot.paddle_button), (true, Some((10, 20)), true));
+        let beside = pointer(Some((10, 20)), [false, true]);
+        assert_eq!((beside.trigger, beside.aim, beside.paddle_button), (true, None, false));
     }
 
     #[test]
     fn the_paddle_goes_all_the_way_across_the_picture_and_no_further() {
-        let mut mouse = Mouse::default();
-        let at = |mouse: &mut Mouse, x| input(mouse, Some((x, 100))).paddle;
-        let places = [-50, 0, 255, 400].map(|x| at(&mut mouse, x));
-        assert_eq!(places, [32, 32, 176, 176]);
+        let at = |x| pointer(Some((x, 100)), [false; 2]).paddle;
+        assert_eq!([-50, 0, 255, 400].map(at), [32, 32, 176, 176]);
+    }
+
+    #[test]
+    fn the_settings_choose_the_console_and_what_is_plugged_in_or_the_header_does() {
+        let load = |settings: [i32; 3]| Game::load(&game(), &settings).unwrap();
+        let auto = load([0; 3]);
+        assert_eq!(
+            (auto.nes.region(), auto.nes.controllers()),
+            (Region::Pal, Controllers::LightGun)
+        );
+        assert!(auto.uses_mouse());
+        for (value, region) in [(1, Region::Ntsc), (2, Region::Pal), (3, Region::Dendy)] {
+            let game = load([value, 1, 0]);
+            assert_eq!((game.nes.region(), game.uses_mouse()), (region, false));
+            assert_eq!(game.frame_rate(), region.rate());
+        }
+        let mut game = load([0, 5, 0]);
+        assert_eq!(game.nes.controllers(), Controllers::Paddle);
+        game.set(CONTROLLERS, 0);
+        assert_eq!(game.nes.controllers(), Controllers::LightGun, "the header's again");
+    }
+
+    /// Saves, states and the files' names go by this. It has to stay as it was.
+    #[test]
+    fn a_games_id_is_made_without_its_header() {
+        let (mut other, game) = (game(), game());
+        other[12] = 0;
+        let data = |file: &[u8]| Game::load(file, &[0; 3]).unwrap().data();
+        assert_eq!(data(&game), game[16..]);
+        assert_eq!(data(&other), data(&game));
+    }
+
+    #[test]
+    fn both_sides_have_the_same_sound_and_each_dot_four_bytes() {
+        let mut game = Game::load(&game(), &[1, 0, 1]).unwrap();
+        (0..3).for_each(|_| game.run_frame([0; PLAYERS]));
+        assert_eq!(game.sound().len(), 2 * game.nes.sound().len());
+        assert!(game.sound().chunks(2).all(|sides| sides[0] == sides[1]));
+        let mut rgba = vec![1, 2, 3];
+        assert_eq!(game.picture(&mut rgba), (256, 240));
+        assert_eq!(rgba.len(), 256 * 240 * 4);
+        assert!((game.square() - 256.0 / 240.0 * 8.0 / 7.0).abs() < 1e-9);
     }
 }

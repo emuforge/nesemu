@@ -517,7 +517,7 @@ checksum = "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
 [[package]]
 name = "forge-app"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=12193a714588ae378c1940cafc71d391af5add12#12193a714588ae378c1940cafc71d391af5add12"
+source = "git+https://github.com/emuforge/forge?rev=2d0940dfadd899c7131fa1022192a7e76adff15e#2d0940dfadd899c7131fa1022192a7e76adff15e"
 dependencies = [
  "cpal",
  "forge-menu",
@@ -536,7 +536,7 @@ dependencies = [
 [[package]]
 name = "forge-lab"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=12193a714588ae378c1940cafc71d391af5add12#12193a714588ae378c1940cafc71d391af5add12"
+source = "git+https://github.com/emuforge/forge?rev=2d0940dfadd899c7131fa1022192a7e76adff15e#2d0940dfadd899c7131fa1022192a7e76adff15e"
 dependencies = [
  "serde",
  "serde_json",
@@ -546,12 +546,12 @@ dependencies = [
 [[package]]
 name = "forge-menu"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=12193a714588ae378c1940cafc71d391af5add12#12193a714588ae378c1940cafc71d391af5add12"
+source = "git+https://github.com/emuforge/forge?rev=2d0940dfadd899c7131fa1022192a7e76adff15e#2d0940dfadd899c7131fa1022192a7e76adff15e"
 
 [[package]]
 name = "forge-state"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=12193a714588ae378c1940cafc71d391af5add12#12193a714588ae378c1940cafc71d391af5add12"
+source = "git+https://github.com/emuforge/forge?rev=2d0940dfadd899c7131fa1022192a7e76adff15e#2d0940dfadd899c7131fa1022192a7e76adff15e"
 
 [[package]]
 name = "futures"
@@ -1060,11 +1060,7 @@ name = "nesemu"
 version = "0.1.0"
 dependencies = [
  "forge-app",
- "forge-menu",
- "gilrs",
- "log",
  "nesemu-core",
- "winit",
 ]
 
 [[package]]

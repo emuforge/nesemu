@@ -43,9 +43,14 @@ The menu has all of them, and keeps them in `settings.txt`.
 | Setting | Values |
 |---|---|
 | Fullscreen, VSync, Show FPS | on or off. VSync is off at first, as a console's rate is not quite a screen's |
-| Aspect | 4:3, 8:7, square dots, or the whole window |
+| Aspect | 4:3, with square dots, or the whole window |
 | Volume | 0 to 100% |
+| Region | what the header says (Auto), NTSC, PAL or Dendy. **It is used after a reset** |
 | Plugged in | what the header says (Auto), two or four controllers, a light gun, a Power Pad or a paddle |
+| Square dots | with the aspect "Square", how wide a dot is for its height: 1:1, or 8:7 as on an NTSC television |
+
+The aspect "8:7" of older builds is now "Square" with 8:7 dots, and has to be chosen
+again. Other settings, controls, saves and states are used as they were.
 
 `Reset game` turns the console off and on.
 
@@ -80,11 +85,12 @@ folder.
 
 ## NTSC, PAL and Dendy
 
-A game runs on a PAL console when its NES 2.0 header says that it is for PAL alone,
-and on a Dendy when it says that.
-It then has 50 frames a second instead of 60. Any other game runs on an NTSC
-console, and **so does a PAL game with an old header: it plays about a fifth too
-fast**. No setting changes that yet. [NTSC, PAL and Dendy](hw/regions.md) has the details.
+With `Region` on Auto, a game runs on a PAL console or on a Dendy when its NES 2.0
+header says that it is for that one alone. It then has 50 frames a second instead of
+60. Any other game runs on an NTSC console, and **so does a PAL game with an old
+header: it plays about a fifth too fast**. Set `Region` to PAL for it, and reset the
+game. A savestate can only be used on the kind of console that it is from.
+[NTSC, PAL and Dendy](hw/regions.md) has the details.
 
 ## When something is wrong
 
@@ -92,7 +98,7 @@ fast**. No setting changes that yet. [NTSC, PAL and Dendy](hw/regions.md) has th
 |---|---|
 | The game does not start, and a mapper is named | [its board](hw/mappers.md) is not emulated |
 | The picture scrolls or repeats wrongly | the header can have the name tables the other way around |
-| It plays too fast, with sound too high | a PAL game with an old header |
+| It plays too fast, with sound too high | a PAL game with an old header: set `Region` to PAL, and reset the game |
 | It ignores what you press | it may need a device that is not emulated, or another one in `Plugged in` |
 | *Kyuukyoku Harikiri Koushien* stops at a message | it has just made its save: quit, and start it again |
 

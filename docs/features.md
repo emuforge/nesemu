@@ -27,7 +27,7 @@ that every emuforge core has, and emulates the Nintendo Entertainment System's h
 | Hardware | State |
 |---|---|
 | The usual file formats, with and without added headers | planned |
-| Each region (NTSC, PAL and Dendy) | done in the core, as the header says. The app has no setting for it yet |
+| Each region (NTSC, PAL and Dendy) | done: as the header says, or as the menu does |
 | Each cartridge type and special chip, or kind of disc, named here | to be surveyed |
 | Each controller and other device, named here | to be surveyed |
 

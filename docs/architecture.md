@@ -5,7 +5,7 @@
 | Part | What it is |
 |---|---|
 | `crates/nesemu-core` | the console. It has no window, sound device, gamepad, clock or files, and no `unsafe` |
-| `apps/nesemu` | the app. Its window, sound, files, states and menu are from [forge](https://github.com/emuforge/forge) (`forge-app`, `forge-menu`) |
+| `apps/nesemu` | what the NES is, for [forge](https://github.com/emuforge/forge)'s standalone app (`forge-app`): its buttons, settings and devices. The whole app is forge's |
 | `apps/nesemu-lab` | [the compatibility lab](../apps/nesemu-lab/README.md), without a window |
 
 A front end loads a game with `console::load`, and then uses the `Nes` trait: it
