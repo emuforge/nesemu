@@ -18,7 +18,9 @@ research that this emulator rests on.
   source files in `source/core`, which all have license text. The libretro
   front end (`libretro/`) and `nes_ntsc` (LGPL-2.1-or-later) are not ported.
 - **Commit:** `349bc90ce4963b73120104590b3d6d893c9df8ce` (2026-11-27)
-- **What is ported:** nothing yet. This names each part as it is ported.
+- **What is ported:**
+  - the processor (`crates/halfdot-core/src/cpu.rs`), from
+    `source/core/NstCpu.cpp` and `NstCpu.hpp`.
 
 Its license is in `licenses/nestopia-COPYING`.
 

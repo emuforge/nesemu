@@ -2,4 +2,9 @@
 
 What works today, and what does not. `ROADMAP.md` says what comes next.
 
-Nothing runs yet. The base and its license are in `ATTRIBUTION.md`.
+No game runs yet. The base and its license are in `ATTRIBUTION.md`.
+
+- **Processor:** ported, with all 256 instructions, interrupts and the base's
+  timing of each access. Its own tests pass. It has not been compared with the
+  base's traces, nor run with a test program.
+- **Picture, sound, DMA, cartridges and input:** not started.
