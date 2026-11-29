@@ -12,7 +12,7 @@ that every emuforge core has, and emulates the Nintendo Entertainment System's h
 | One binary with standard wrapping: standalone, `--core`, C API and libretro | planned |
 | A game from its file on the command line, and the base's options | started: some options are missing |
 | The menu overlay, from forge: pause, savestates, controls, settings, reset and quit | done |
-| Window and fullscreen, aspect ratio, VSync, frame rate on screen, screenshots | started: all but VSync |
+| Window and fullscreen, aspect ratio, VSync, frame rate on screen, screenshots | done |
 | Sound and volume | done, with volume on the command line only |
 | Gamepads on every port, plugged in at any time, and the keyboard | done, for standard controllers |
 | Standard button mapping, with every control able to be mapped again | started: every button in the menu, with the app's own mapping |

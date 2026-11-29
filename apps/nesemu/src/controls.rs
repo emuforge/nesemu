@@ -3,7 +3,7 @@
 //! A gamepad's buttons have names by position, as in emuforge's button mapping. This file is for
 //! nesemu alone until the shared mapping is there.
 
-use forge_menu::{Control, nav};
+use forge_menu::Control;
 use gilrs::{Axis, Button, Gamepad};
 use winit::keyboard::KeyCode;
 
@@ -48,7 +48,7 @@ const STICK: f32 = 0.5;
 
 /// What `controls.txt` has at first.
 pub const DEFAULTS: &str = "\
-# nesemu's controls, version 1. A button can have several, with spaces between them.
+# nesemu's controls, version 2. A button can have several, with spaces between them.
 # The menu changes this file. Delete it to get the defaults back.
 #
 # Gamepad buttons, by where they are: south (Xbox A, PlayStation cross), east, west, north, up,
@@ -69,10 +69,10 @@ key a = KeyX
 key b = KeyZ
 key select = Backspace
 key start = Enter NumpadEnter
-key up = ArrowUp
-key down = ArrowDown
-key left = ArrowLeft
-key right = ArrowRight
+key up = ArrowUp KeyW
+key down = ArrowDown KeyS
+key left = ArrowLeft KeyA
+key right = ArrowRight KeyD
 ";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -87,7 +87,25 @@ impl Controls {
         let mut controls = Self { pad: Default::default(), keys: Default::default() };
         controls.set(DEFAULTS)?;
         controls.set(text)?;
+        if text.contains("controls, version 1.") {
+            controls.add_stick_keys();
+        }
         Ok(controls)
+    }
+
+    /// Version 1 did not have the keys of the standard keyboard's left stick. They are added
+    /// where the player has not chosen other keys, and to nothing else.
+    fn add_stick_keys(&mut self) {
+        for (i, arrow, letter) in [
+            (4, KeyCode::ArrowUp, KeyCode::KeyW),
+            (5, KeyCode::ArrowDown, KeyCode::KeyS),
+            (6, KeyCode::ArrowLeft, KeyCode::KeyA),
+            (7, KeyCode::ArrowRight, KeyCode::KeyD),
+        ] {
+            if self.keys[i] == [arrow] && !self.keys.iter().any(|keys| keys.contains(&letter)) {
+                self.keys[i].push(letter);
+            }
+        }
     }
 
     fn set(&mut self, text: &str) -> Result<(), String> {
@@ -174,26 +192,6 @@ impl Controls {
     }
 }
 
-/// What is held on a gamepad, for the menu. It is by position, whatever the controls are.
-pub fn gamepad_nav(pad: &Gamepad<'_>) -> u8 {
-    let (x, y) = (pad.value(Axis::LeftStickX), pad.value(Axis::LeftStickY));
-    // A stick points one way at a time, so that it does not change a value and the row.
-    let (up_down, left_right) = (y.abs() >= x.abs(), x.abs() > y.abs());
-    let held = [
-        (nav::UP, Button::DPadUp, up_down && y > STICK),
-        (nav::DOWN, Button::DPadDown, up_down && y < -STICK),
-        (nav::LEFT, Button::DPadLeft, left_right && x < -STICK),
-        (nav::RIGHT, Button::DPadRight, left_right && x > STICK),
-        (nav::SELECT, Button::South, false),
-        (nav::BACK, Button::East, false),
-        (nav::SAVE, Button::West, false),
-        (nav::CLOSE, Button::Start, false),
-    ];
-    held.into_iter()
-        .filter(|&(_, button, stick)| stick || pad.is_pressed(button))
-        .fold(0, |all, (bit, ..)| all | bit)
-}
-
 /// Gives a button something new. What else had it gets what this one had, if it would have
 /// nothing left, so that every button can still be pressed.
 fn replace<T: Copy + PartialEq>(all: &mut [Vec<T>; 8], button: usize, to: T) -> bool {
@@ -273,6 +271,35 @@ mod tests {
         assert!(controls.set_key(0, KeyCode::Enter), "start still has the other Enter");
         assert_eq!(controls.keys[3], [KeyCode::NumpadEnter]);
         assert!(!controls.set_key(0, KeyCode::F1) && !controls.set_pad(0, Button::Mode));
+    }
+
+    #[test]
+    fn the_default_keys_are_the_standard_keyboard_s() {
+        let controls = Controls::read("").unwrap();
+        let pads = ["east", "south", "select", "start", "up", "down", "left", "right"];
+        for (i, pad) in pads.into_iter().enumerate() {
+            let mut keys = forge_app::basics::standard_keys(pad);
+            if i >= 4 {
+                keys.extend(forge_app::basics::standard_keys(&format!("left_{pad}")));
+            }
+            assert_eq!(controls.keys[i], keys, "{pad}");
+            assert_eq!(names(&PAD, &controls.pad[i]), pad);
+        }
+    }
+
+    #[test]
+    fn an_old_file_gets_the_new_keys_but_keeps_what_the_player_chose() {
+        let old = DEFAULTS.replace("version 2", "version 1");
+        let old =
+            old.replace(" KeyW", "").replace(" KeyS", "").replace(" KeyA", "").replace(" KeyD", "");
+        assert_eq!(Controls::read(&old).unwrap(), Controls::read("").unwrap());
+        let chosen = old.replace("key a = KeyX", "key a = KeyW").replace("= ArrowDown", "= KeyK");
+        let controls = Controls::read(&chosen).unwrap();
+        assert_eq!(controls.key(KeyCode::KeyW), 1, "only A");
+        assert_eq!((controls.key(KeyCode::KeyS), controls.key(KeyCode::KeyK)), (0, 0x20));
+        assert_eq!(controls.key(KeyCode::KeyD), 0x80);
+        let again = Controls::read(&controls.write()).unwrap();
+        assert_eq!(again, controls, "and only once");
     }
 
     #[test]

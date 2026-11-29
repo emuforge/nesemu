@@ -8,8 +8,8 @@ cargo test --workspace
 tools/check.sh          # everything CI runs; before every push
 ```
 
-The menu is forge's. Until forge's commit with it is on GitHub, `forge-menu` is
-used by its path: forge has to be beside this repository, as `./harness sync`
+The menu and most of the app are forge's. Until forge's commit with them is on
+GitHub, `forge-menu` and `forge-app` are used by their path: forge has to be beside this repository, as `./harness sync`
 puts it. Before nesemu is pushed, that becomes forge's `rev`.
 
 On Linux, the app needs the development files of ALSA and udev (`libasound2-dev`
@@ -17,6 +17,7 @@ and `libudev-dev` on Debian).
 
 ```
 target/release/nesemu GAME [--fullscreen] [--volume N] [--data-dir DIR] [--frames N]
+    [--screenshot-at N] [--screenshot-dir DIR]
 ```
 
 Its saves, screenshots and `controls.txt` are in `~/.local/share/nesemu` on

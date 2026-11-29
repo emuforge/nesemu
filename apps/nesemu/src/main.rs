@@ -1,46 +1,44 @@
-//! nesemu's standalone mode: a window, sound, gamepads, the menu and a command line around the
-//! core.
+//! nesemu's standalone mode: forge's window, sound, menu and keys around the core, and a
+//! command line.
 //!
 //! Everything but the sound device's callback is on one thread. It wakes once a frame, at the
 //! console's own rate. While the menu is open, it does so only to look at gamepads, and draws
 //! only what has changed.
-#![deny(unsafe_code)]
+#![forbid(unsafe_code)]
 
 mod args;
-mod audio;
 mod controls;
-mod files;
 mod settings;
-mod video;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use forge_menu::canvas::Canvas;
-use forge_menu::{Menu, Navigator, Outcome, PANEL, Press, SLOTS, Slot, draw_note};
+use forge_app::audio::Audio;
+use forge_app::basics::{self, Action, Clicks, Line, Rate};
+use forge_app::files::{self, Battery};
+use forge_app::overlay::{Change, Overlay};
+use forge_app::video::Video;
+use forge_menu::{Menu, Navigator, Outcome, Press, SLOTS, Slot};
 use gilrs::{Button, EventType, GamepadId, Gilrs};
+use nesemu_core::board::Cartridge;
 use nesemu_core::console::{self, Nes};
 use nesemu_core::ppu::{HEIGHT, WIDTH};
+use nesemu_core::sound;
 use winit::application::ApplicationHandler;
-use winit::event::{ElementState, WindowEvent};
+use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
 use winit::window::WindowId;
 
 use args::{Command, Options};
-use audio::Audio;
 use controls::Controls;
-use files::Battery;
-use settings::{FULLSCREEN, QUIT, RESET, SHAPE, SHOW_FPS, Settings, VOLUME};
-use video::Video;
+use settings::{FULLSCREEN, QUIT, RESET, SHAPE, SHOW_FPS, Settings, VOLUME, VSYNC};
 
 /// 39375000 / 655171 frames a second.
 const FRAME: Duration = Duration::from_nanos(16_639_266);
 /// How often the menu looks for new gamepads while there are none.
 const NO_GAMEPAD: Duration = Duration::from_millis(100);
-/// How long a note is shown.
-const NOTE: Duration = Duration::from_millis(2500);
 /// How often a save that changed is written, in frames.
 const KEEP_EVERY: u64 = 120;
 /// How many frames are run for each one shown, when they go fast.
@@ -56,7 +54,8 @@ struct State {
 
 struct App {
     options: Options,
-    title: String,
+    /// The game's name.
+    name: String,
     data_dir: PathBuf,
     game: Vec<u8>,
     nes: Box<dyn Nes>,
@@ -70,6 +69,9 @@ struct App {
     menu: Menu,
     navigator: Navigator,
     navigated: Instant,
+    /// What gamepads held for the menu, when it was last looked at.
+    nav: u8,
+    clicks: Clicks,
     keys: Vec<KeyCode>,
     modifiers: ModifiersState,
     gamepads: Option<Gilrs>,
@@ -83,13 +85,9 @@ struct App {
     video: Option<Video>,
     colors: [[u8; 4]; 512],
     rgba: Vec<u8>,
-    /// What the menu and notes are drawn on.
-    grid: Vec<u8>,
-    note: Option<(String, Instant)>,
-    /// The note that is shown.
-    noted: String,
-    /// Since when frames are counted, how many there were, and the last result.
-    fps: (Instant, u64, String),
+    line: Line,
+    overlay: Overlay,
+    rate: Rate,
     next: Instant,
     frames: u64,
     late: u64,
@@ -133,62 +131,56 @@ impl App {
         for (out, &dot) in self.rgba.as_chunks_mut::<4>().0.iter_mut().zip(self.nes.picture()) {
             *out = self.colors[usize::from(dot & 511)];
         }
-        self.count_frame();
-        self.update_note();
+        if self.rate.frame(Instant::now())
+            && let Some(video) = &self.video
+        {
+            video.window.set_title(&basics::window_title("nesemu", &self.name, self.rate.fps));
+        }
+        self.update_overlay();
         if let Some(video) = &self.video {
             video.show(Some(&self.rgba));
+        }
+        if self.options.screenshot_at == Some(self.frames) {
+            self.screenshot();
         }
         if self.frames.is_multiple_of(KEEP_EVERY) {
             self.keep_battery();
         }
     }
 
-    fn count_frame(&mut self) {
-        let (since, count, shown) = &mut self.fps;
-        *count += 1;
-        let time = since.elapsed();
-        if time >= Duration::from_secs(1) {
-            *shown = format!("{:.0} fps", *count as f64 / time.as_secs_f64());
-            (*since, *count) = (Instant::now(), 0);
+    /// Brings what is over the picture up to date, and says whether it changed.
+    fn update_overlay(&mut self) -> bool {
+        let Some(video) = &mut self.video else { return false };
+        let fps = self.settings.is_on(SHOW_FPS).then_some(self.rate.fps);
+        let line = self.line.text(Instant::now(), fps);
+        match self.overlay.update(&mut self.menu, &line, video.overlay_size()) {
+            Change::None => return false,
+            Change::Hide => video.set_overlay(None),
+            Change::Show(pixels, size) => video.set_overlay(Some((pixels, size))),
+        }
+        true
+    }
+
+    /// Shows what has changed while the game is paused.
+    fn refresh(&mut self) {
+        if self.menu.is_open()
+            && self.update_overlay()
+            && let Some(video) = &self.video
+        {
+            video.show(None);
         }
     }
 
-    /// Shows the note there is, or the frame rate if it is on. It is drawn when it changes.
-    fn update_note(&mut self) {
-        self.note.take_if(|(_, at)| at.elapsed() >= NOTE);
-        let text = match &self.note {
-            Some((note, _)) => note,
-            None if self.settings.is_on(SHOW_FPS) => &self.fps.2,
-            None => "",
-        };
-        if *text == self.noted {
-            return;
+    /// Shows the last picture again, as the window has changed.
+    fn redraw(&mut self) {
+        self.update_overlay();
+        if let Some(video) = &self.video {
+            video.show(None);
         }
-        self.noted = text.to_owned();
-        let Some(video) = &mut self.video else { return };
-        if text.is_empty() {
-            return video.set_overlay(None);
-        }
-        let Some(mut canvas) = canvas(&mut self.grid) else { return };
-        let area = draw_note(&mut canvas, text);
-        video.set_overlay(Some((&self.grid, area, false)));
-    }
-
-    /// Draws the menu if it has changed.
-    fn update_menu(&mut self) {
-        if !self.menu.is_open() || !self.menu.take_dirty() {
-            return;
-        }
-        let Some(video) = &mut self.video else { return };
-        if let Some(mut canvas) = canvas(&mut self.grid) {
-            self.menu.render(&mut canvas);
-        }
-        video.set_overlay(Some((&self.grid, PANEL, true)));
-        video.show(None);
     }
 
     fn say(&mut self, what: impl Into<String>) {
-        self.note = Some((what.into(), Instant::now()));
+        self.line.say(what, Instant::now());
     }
 
     fn keep_battery(&mut self) {
@@ -225,7 +217,7 @@ impl App {
                 }
             }
             for (id, pad) in gamepads.gamepads() {
-                held |= controls::gamepad_nav(&pad);
+                held |= basics::gamepad_nav(&pad, self.nav);
                 if !self.players.contains(&Some(id))
                     && let Some(free) = self.players.iter_mut().find(|p| p.is_none())
                 {
@@ -244,6 +236,7 @@ impl App {
         // It is told what is held while the menu is closed, too.
         let since = self.navigated.elapsed();
         self.navigated = Instant::now();
+        self.nav = held;
         let press = self.navigator.update(held, since);
         if toggle {
             self.toggle_menu();
@@ -261,36 +254,30 @@ impl App {
         if self.menu.is_open() {
             return self.press(Press::Close);
         }
-        let slots = std::array::from_fn(|i| {
-            let state = self.states[i].as_ref()?;
-            let picture = (WIDTH as u32, HEIGHT as u32, state.picture.clone());
-            Some(Slot { when: ago(state.at.elapsed()), picture })
-        });
-        self.menu.set_slots(slots, SLOTS_NOTE);
+        self.show_slots();
+        self.menu.set_fps(self.rate.fps);
         self.menu.open();
         self.keep_battery();
         if let Some(audio) = &self.audio {
             audio.pause(true);
         }
-        // The game is darker behind the menu.
-        let dark: Vec<u8> = self.rgba.iter().map(|&c| (u16::from(c) * 5 / 8) as u8).collect();
-        self.update_menu();
-        if let Some(video) = &self.video {
-            video.show(Some(&dark));
-        }
+        self.refresh();
+    }
+
+    fn show_slots(&mut self) {
+        let slots = std::array::from_fn(|i| {
+            let state = self.states[i].as_ref()?;
+            let picture = (WIDTH as u32, HEIGHT as u32, state.picture.clone());
+            Some(Slot { when: basics::ago(state.at.elapsed()), picture })
+        });
+        self.menu.set_slots(slots, SLOTS_NOTE);
     }
 
     /// The menu has closed, and the game goes on.
     fn resume(&mut self) {
         self.hide = true;
         self.next = Instant::now();
-        self.fps.0 = self.next;
-        self.fps.1 = 0;
-        // The menu was drawn over the note, so whatever is next is drawn again.
-        self.noted.clear();
-        if let Some(video) = &mut self.video {
-            video.set_overlay(None);
-        }
+        self.rate.restart(self.next);
         if let Some(audio) = &self.audio {
             audio.pause(false);
         }
@@ -323,7 +310,7 @@ impl App {
                 }
             }
         }
-        self.update_menu();
+        self.refresh();
     }
 
     fn controls_changed(&mut self) {
@@ -349,9 +336,10 @@ impl App {
         match (setting, &mut self.video, &mut self.audio) {
             (FULLSCREEN, Some(video), _) => video.set_fullscreen(value != 0),
             (SHAPE, Some(video), _) => {
-                video.set_shape(value);
-                video.show(None);
+                video.set_shape(self.settings.shape());
+                self.redraw();
             }
+            (VSYNC, Some(video), _) => video.set_vsync(value != 0),
             (VOLUME, _, Some(audio)) => audio.set_volume(value as u8),
             _ => {}
         }
@@ -373,12 +361,13 @@ impl App {
     fn save_state(&mut self) {
         self.states[self.slot] =
             Some(State { nes: self.nes.copy(), picture: self.rgba.clone(), at: Instant::now() });
-        self.say(format!("saved state {}", self.slot));
+        self.say(format!("Saved to slot {}", self.slot));
+        self.show_slots();
     }
 
     fn load_state(&mut self) {
         let Some(state) = &self.states[self.slot] else {
-            return self.say(format!("state {} is empty", self.slot));
+            return self.say(format!("Slot {}: the slot is empty", self.slot));
         };
         // The player's own save stays as it is now: a state never takes it back.
         let mut nes = state.nes.copy();
@@ -386,29 +375,57 @@ impl App {
             nes.load_battery(now);
         }
         self.nes = nes;
-        self.say(format!("loaded state {}", self.slot));
+        self.rgba.clone_from(&state.picture);
+        // It is seen behind the menu too.
+        if let Some(video) = &self.video {
+            video.show(Some(&self.rgba));
+        }
+        self.say(format!("Loaded slot {}", self.slot));
     }
 
-    fn choose_slot(&mut self, by: usize) {
-        self.slot = (self.slot + by) % SLOTS;
-        let what = if self.states[self.slot].is_some() { "" } else { " (empty)" };
-        self.say(format!("state {}{what}", self.slot));
+    fn choose_slot(&mut self, forward: bool) {
+        self.slot = basics::step_slot(self.slot, forward);
+        self.say(basics::slot_message(self.slot, self.states[self.slot].is_some()));
     }
 
     fn screenshot(&mut self) {
-        let folder = self.data_dir.join("screenshots");
-        let note = match files::screenshot(&folder, (WIDTH, HEIGHT), &self.rgba) {
+        let default = || self.data_dir.join("screenshots");
+        let folder = self.options.screenshot_dir.clone().unwrap_or_else(default);
+        let note = match files::screenshot(&folder, "nesemu", (WIDTH, HEIGHT), &self.rgba) {
             Ok(path) => path.file_name().unwrap_or_default().to_string_lossy().into_owned(),
             Err(e) => format!("no screenshot: {e}"),
         };
         self.say(note);
     }
 
+    fn toggle_fullscreen(&mut self) {
+        let full = i32::from(!self.video.as_ref().is_some_and(Video::is_fullscreen));
+        self.set(FULLSCREEN, full);
+        self.menu.set_value(FULLSCREEN, full);
+    }
+
+    /// The app's own keys work while the menu is open, too.
+    fn act(&mut self, action: Action) {
+        match action {
+            Action::Menu => self.toggle_menu(),
+            Action::SaveState => self.save_state(),
+            Action::LoadState => self.load_state(),
+            Action::SlotBefore => self.choose_slot(false),
+            Action::NextSlot => self.choose_slot(true),
+            Action::Fullscreen => self.toggle_fullscreen(),
+            Action::Screenshot => self.screenshot(),
+        }
+        self.refresh();
+    }
+
     fn key(&mut self, key: KeyCode, pressed: bool, repeat: bool) {
-        // What is held is followed in the menu too, so that it can be hidden after it.
+        let listens = self.menu.listens();
+        let action = basics::action(key, self.modifiers).filter(|_| listens.is_none());
+        // What is held is followed in the menu too, so that it can be hidden after it. The
+        // game never sees a press that is the app's.
         if !repeat {
             self.keys.retain(|held| *held != key);
-            if pressed {
+            if pressed && action.is_none() {
                 self.keys.push(key);
             }
             if key == KeyCode::Tab {
@@ -418,7 +435,7 @@ impl App {
         if !pressed {
             return;
         }
-        if let Some((button, device)) = self.menu.listens() {
+        if let Some((button, device)) = listens {
             if repeat {
                 return;
             }
@@ -427,57 +444,20 @@ impl App {
             } else if device == 1 && self.controls.set_key(button, key) {
                 self.controls_changed();
             }
-            return self.update_menu();
+            return self.refresh();
         }
-        let alt_enter = key == KeyCode::Enter && self.modifiers.alt_key();
-        if !repeat && (key == KeyCode::F11 || alt_enter) {
-            let full = self.video.as_ref().is_some_and(Video::is_fullscreen);
-            self.keys.retain(|held| *held != key);
-            self.set(FULLSCREEN, i32::from(!full));
-            self.menu.set_value(FULLSCREEN, i32::from(!full));
-            return self.update_menu();
+        if let Some(action) = action {
+            if !repeat {
+                self.act(action);
+            }
+        } else if self.menu.is_open()
+            && let Some(press) = basics::menu_press(key)
+        {
+            let moves = matches!(press, Press::Up | Press::Down | Press::Left | Press::Right);
+            if moves || !repeat {
+                self.press(press);
+            }
         }
-        if !repeat && matches!(key, KeyCode::F1 | KeyCode::Escape) {
-            return self.toggle_menu();
-        }
-        if self.menu.is_open() {
-            let press = match key {
-                KeyCode::ArrowUp => Press::Up,
-                KeyCode::ArrowDown => Press::Down,
-                KeyCode::ArrowLeft => Press::Left,
-                KeyCode::ArrowRight => Press::Right,
-                _ if repeat => return,
-                KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::KeyZ => Press::Select,
-                KeyCode::Backspace | KeyCode::KeyX => Press::Back,
-                KeyCode::KeyC => Press::Save,
-                _ => return,
-            };
-            return self.press(press);
-        }
-        match key {
-            _ if repeat => {}
-            KeyCode::F2 => self.save_state(),
-            KeyCode::F4 => self.load_state(),
-            KeyCode::F6 => self.choose_slot(SLOTS - 1),
-            KeyCode::F7 => self.choose_slot(1),
-            KeyCode::F12 => self.screenshot(),
-            _ => {}
-        }
-    }
-}
-
-/// An empty canvas on the grid.
-fn canvas(grid: &mut [u8]) -> Option<Canvas<'_>> {
-    grid.fill(0);
-    Canvas::new(grid, forge_menu::WIDTH, forge_menu::HEIGHT)
-}
-
-/// How long ago something was, in few letters.
-fn ago(time: Duration) -> String {
-    match time.as_secs() {
-        0..60 => "just now".into(),
-        s @ 60..3600 => format!("{} min ago", s / 60),
-        s => format!("{} h ago", s / 3600),
     }
 }
 
@@ -486,10 +466,13 @@ impl ApplicationHandler for App {
         if self.video.is_some() {
             return;
         }
-        match Video::new(events, &self.title, self.settings.is_on(FULLSCREEN)) {
+        let title = format!("{} - nesemu", self.name);
+        let size = (WIDTH as u32, HEIGHT as u32);
+        match Video::new(events, &title, size, self.settings.is_on(FULLSCREEN)) {
             Ok(video) => {
                 self.video = Some(video);
                 self.apply(SHAPE);
+                self.apply(VSYNC);
             }
             Err(e) => {
                 eprintln!("nesemu: cannot open a window: {e}");
@@ -506,12 +489,20 @@ impl ApplicationHandler for App {
             WindowEvent::Resized(size) => {
                 if let Some(video) = &self.video {
                     video.resize(size.width, size.height);
-                    video.show(None);
                 }
+                self.redraw();
             }
-            WindowEvent::RedrawRequested => {
-                if let Some(video) = &self.video {
-                    video.show(None);
+            WindowEvent::RedrawRequested => self.redraw(),
+            WindowEvent::CursorMoved { position, .. } => {
+                self.clicks.moved(position.x, position.y);
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Left,
+                ..
+            } => {
+                if self.clicks.pressed(Instant::now()) {
+                    self.act(Action::Fullscreen);
                 }
             }
             WindowEvent::ModifiersChanged(new) => self.modifiers = new.state(),
@@ -537,7 +528,7 @@ impl ApplicationHandler for App {
         if now >= self.next {
             self.poll_gamepads();
             if self.menu.is_open() {
-                self.update_menu();
+                self.refresh();
                 let gamepad = self.players.iter().any(Option::is_some);
                 self.next = now + if gamepad { FRAME } else { NO_GAMEPAD };
             } else {
@@ -558,11 +549,12 @@ impl ApplicationHandler for App {
 }
 
 fn start(options: Options) -> Result<bool, String> {
-    let data_dir = options.data_dir.clone().or_else(files::default_data_dir);
+    let data_dir = options.data_dir.clone().or_else(|| files::default_data_dir("nesemu"));
     let data_dir = data_dir.ok_or("there is no home folder: use --data-dir")?;
-    let game = files::read_game(&options.game)?;
+    let game = files::read_game(&options.game, &["nes"])?;
     let mut nes = console::load(&game, 0).map_err(|e| e.to_string())?;
-    let save = data_dir.join("saves").join(files::game_id(&game) + ".sav");
+    let save =
+        data_dir.join("saves").join(files::game_id(game.get(16..).unwrap_or_default()) + ".sav");
     let battery = match nes.battery().map(<[u8]>::to_vec) {
         Some(now) => Some(Battery::open(save, &now, |kept| nes.load_battery(kept))?),
         None => None,
@@ -575,25 +567,38 @@ fn start(options: Options) -> Result<bool, String> {
     }
     let text = std::fs::read_to_string(&path).unwrap_or_default();
     let controls = Controls::read(&text).map_err(|e| format!("{}, {e}", path.display()))?;
-    let text = std::fs::read_to_string(data_dir.join("settings.txt")).unwrap_or_default();
-    let saved = Settings::read(&text);
-    let mut settings = saved;
-    if options.fullscreen {
-        settings.0[FULLSCREEN] = 1;
+    // An old version is kept as the new one, so that it is brought up to date only once.
+    if text.contains("controls, version 1.")
+        && let Err(e) = files::replace(&path, controls.write().as_bytes())
+    {
+        eprintln!("nesemu: cannot write {}: {e}", path.display());
     }
+    let text = std::fs::read_to_string(data_dir.join("settings.txt")).unwrap_or_default();
+    let mut saved = Settings::read(&text);
+    if options.fullscreen && !saved.is_on(FULLSCREEN) {
+        saved.0[FULLSCREEN] = 1;
+        if let Err(e) = files::replace(&data_dir.join("settings.txt"), saved.write().as_bytes()) {
+            eprintln!("nesemu: cannot write settings.txt: {e}");
+        }
+    }
+    let mut settings = saved;
     if let Some(volume) = options.volume {
         settings.0[VOLUME] = volume.into();
     }
     let report = |what: &str, e: String| eprintln!("nesemu: no {what}: {e}");
-    let audio = Audio::open(settings.0[VOLUME] as u8).map_err(|e| report("sound", e)).ok();
+    let audio =
+        Audio::open(sound::RATE, settings.0[VOLUME] as u8).map_err(|e| report("sound", e)).ok();
     let gamepads = Gilrs::new().map_err(|e| report("gamepads", e.to_string())).ok();
     let name = options.game.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-    let mut menu = Menu::new("nesemu", &name, &settings::MENU, &settings.0);
+    let board = Cartridge::read(&game).map_err(|e| e.to_string())?;
+    let board = format!("{}, mapper {}", board.board(), board.mapper);
+    let mut menu = Menu::new("nesemu", &settings::MENU, &settings.0);
+    menu.set_status([("Title", name.clone()), ("Board", board)]);
     menu.set_controls(controls.shown());
     let events = EventLoop::new().map_err(|e| format!("there is no display: {e}"))?;
     let now = Instant::now();
     let mut app = App {
-        title: format!("{name} - nesemu"),
+        name,
         data_dir,
         game,
         nes,
@@ -606,6 +611,8 @@ fn start(options: Options) -> Result<bool, String> {
         menu,
         navigator: Navigator::default(),
         navigated: now,
+        nav: 0,
+        clicks: Clicks::default(),
         keys: Vec::new(),
         modifiers: ModifiersState::empty(),
         gamepads,
@@ -616,10 +623,9 @@ fn start(options: Options) -> Result<bool, String> {
         video: None,
         colors: nesemu_core::palette::colors().map(|[r, g, b]| [r, g, b, 0xff]),
         rgba: vec![0; WIDTH * HEIGHT * 4],
-        grid: vec![0; (forge_menu::WIDTH * forge_menu::HEIGHT * 4) as usize],
-        note: None,
-        noted: String::new(),
-        fps: (now, 0, String::new()),
+        line: Line::default(),
+        overlay: Overlay::default(),
+        rate: Rate::new(now),
         next: now,
         frames: 0,
         late: 0,

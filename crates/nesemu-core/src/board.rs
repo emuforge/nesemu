@@ -107,6 +107,19 @@ pub struct Cartridge {
 }
 
 impl Cartridge {
+    /// The name of its kind of board.
+    pub fn board(&self) -> &'static str {
+        match self.mapper {
+            0 => "NROM",
+            1 => "MMC1",
+            2 => "UxROM",
+            3 => "CNROM",
+            4 => "MMC3",
+            7 => "AxROM",
+            _ => "unknown",
+        }
+    }
+
     /// Reads a file with an iNES or NES 2.0 header.
     pub fn read(file: &[u8]) -> Result<Self, LoadError> {
         let (header, rest) = file.split_at_checked(16).ok_or(LoadError::NotACartridge)?;

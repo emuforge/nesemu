@@ -19,15 +19,16 @@ in a standalone app. The base and its license are in `ATTRIBUTION.md`.
   frames of some games, and the cause is not known yet.
 - **Controllers:** two standard ones. There is no light gun, Power Pad or
   adapter for four players, so games that need one cannot be played.
-- **The app:** a `.nes` file or a `.zip` with one, a window and fullscreen, sound,
-  gamepads and the keyboard, fast forward and screenshots. The menu is forge's
-  (`forge-menu`): F1, Escape or a gamepad's guide button opens it and pauses the
-  game. It has the settings, which are kept, the savestates with their pictures,
-  every button of the controller on a gamepad and the keyboard, reset and quit.
-  The battery's saves are kept on disk. **Savestates are only in memory, and are
-  lost when the app is closed.** There is no rewind or VSync setting. It was run
-  on Linux, with Wayland and with X11. The guide button was not tried on a real
-  gamepad.
+- **The app:** a `.nes` file or a `.zip` with one. The window, sound, files and
+  [basics](https://github.com/emuforge/harness/blob/main/guides/frontends.md#the-basics)
+  are forge's (`forge-app`), and so is the menu (`forge-menu`). They have xbemu's
+  keys, double click, messages and looks. There is also fast forward (Tab). The
+  settings, the controls and the battery's saves are kept on disk.
+  **Savestates are only in memory, and are lost when the app is closed.**
+  Screenshots are BMP files of the game alone, where xbemu's are JPEG files with
+  what is over it. VSync is off by default, as the game keeps its own time.
+  `--log` and `--state` are missing, and there is no rewind. It was run on Linux,
+  with Wayland and with X11. Gamepads were not tried in the menu.
 - **Not started:** every other mapper, PAL and Dendy, the reset button, and the
   shared interface for cores.
 
