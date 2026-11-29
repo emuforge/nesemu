@@ -17,6 +17,7 @@ pub mod konami;
 pub mod latches;
 pub mod mmc5;
 pub mod n163;
+pub mod vrc5;
 pub mod vrc6;
 
 /// Which of the cartridge's name tables is seen at each of the four addresses.

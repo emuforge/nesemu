@@ -6,7 +6,7 @@ It runs NTSC and PAL games with mappers 0, 1, 2, 3, 4, 5, 7, 9, 10, 13, 16, 18,
 19, 21, 22, 23, 24, 25, 26, 32, 33, 34 (BNROM only), 37, 47, 48, 65, 66, 67, 68, 69, 70, 72,
 73, 75, 76, 77, 78, 80, 82, 85, 86, 87, 88, 89, 92, 93, 94, 95, 96, 97, 118, 119,
 140, 152, 153, 154, 155, 157, 159, 180, 184, 185 (when the header has its
-submapper), 188, 206, 207, 210 and 552, with sound, as a library and in a
+submapper), 188, 206, 207, 210, 547 and 552, with sound, as a library and in a
 standalone app. The base and its license are in `ATTRIBUTION.md`.
 
 - **Accuracy:** all 147 tests of AccuracyCoin (commit `fa5e1346`) pass, as they
@@ -64,6 +64,12 @@ standalone app. The base and its license are in `ATTRIBUTION.md`.
     [(82 and 552)](https://www.nesdev.org/wiki/Taito_X1-017) *Kyuukyoku Harikiri
     Koushien* shows only a message until it is turned off and on, as it makes its
     save then.
+  - Konami's QTa adapter (547) is there. The games' own text shows that its kanji
+    are found with `$20` taken from their codes, where the page has `$21`. For a
+    code that is no character, what the chip does is not known: the nine boxes for
+    a student's number show a wrong one. So are its first values, what `$2007`
+    reads from its second memory, and how that memory is arranged.
+    [(547)](https://www.nesdev.org/wiki/NES_2.0_Mapper_547)
   - Mapper 207's two large pattern banks each choose the name tables of their own
     half of the screen. [(207)](https://www.nesdev.org/wiki/INES_Mapper_207)
   - Protected CNROMs use the header's submapper, so four more of them start.
@@ -71,7 +77,7 @@ standalone app. The base and its license are in `ATTRIBUTION.md`.
 
   The games that have these boards were compared with the base too. Only the
   Oeka Kids and Karaoke Studio games differ in memory: their devices are not here.
-  That may not be the only reason. Mapper 552's games do not start on the base.
+  That may not be the only reason. Those of mappers 547 and 552 do not start on the base.
 - **Controllers:** two or four standard ones, a light gun, a Power Pad or a
   paddle: what an NES 2.0 header says, or what the menu says. The mouse is the
   light gun and the paddle, and the keyboard has the Power Pad. There is no Power

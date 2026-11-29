@@ -16,6 +16,7 @@ use crate::{
     boards::latches::Latch,
     boards::mmc5::Mmc5,
     boards::n163::N163,
+    boards::vrc5::Vrc5,
     boards::vrc6::Vrc6,
     boards::{Axrom, Banked, Bnrom, Cnrom, Cprom, Dxrom, Gxrom, Mmc1, Mmc2, Mmc3, NromWork, Uxrom},
     cpu::{Bus, Clock, Cpu, NEVER, Wires},
@@ -1040,6 +1041,7 @@ pub fn load(file: &[u8], ram_fill: u8) -> Result<Box<dyn Nes>, LoadError> {
         (119, _) => on(Banked::new(&c, Mmc3::TQROM)?, made),
         (155, _) => on(Banked::new(&c, Mmc1::MMC1A)?, made),
         (188, _) => on(Banked::new(&c, Karaoke)?, made),
+        (547, _) => on(Vrc5::new(&c)?, made),
         (552, _) => on(Banked::new(&c, X1017::M552)?, made),
         (16 | 153 | 157 | 159, submapper) => {
             let chip = Fcg::of(c.mapper, submapper).ok_or(LoadError::Mapper(c.mapper))?;
@@ -1151,6 +1153,7 @@ mod tests {
             let (banks, patterns) = match mapper {
                 0 => (2, 1),
                 13 => (2, 0),
+                547 => (40, 16),
                 96 | 153 | 157 | 188 => (8, 0),
                 _ => (8, (mapper % 2) as u8 * 4),
             };
@@ -1188,7 +1191,7 @@ mod tests {
             0, 1, 2, 3, 4, 5, 7, 9, 13, 18, 19, 34, 47, 66, 69, 118, 119, 206, 10, 32, 33, 37, 48,
             70, 72, 75, 76, 77, 78, 80, 86, 87, 88, 89, 92, 93, 94, 95, 97, 140, 152, 154, 180,
             184, 185, 207, 21, 22, 23, 25, 65, 67, 68, 73, 210, 16, 24, 26, 82, 85, 96, 153, 155,
-            157, 159, 188, 552,
+            157, 159, 188, 552, 547,
         ]
         .map(|mapper| (mapper, file(mapper)))
         .into()
@@ -1497,6 +1500,7 @@ mod tests {
                 24 | 26 => add!(Banked::new(&c, Vrc6::new(mapper, false))),
                 82 => add!(Banked::new(&c, X1017::M82)),
                 552 => add!(Banked::new(&c, X1017::M552)),
+                547 => add!(Vrc5::new(&c)),
                 85 => add!(Banked::new(&c, Vrc7::NEW)),
                 96 => {
                     let c = Cartridge { pattern_ram: 0x8000, ..c };
@@ -1525,7 +1529,7 @@ mod tests {
         assert_eq!(shapes, RECORDED);
     }
 
-    const RECORDED: [(u16, u64); 68] = [
+    const RECORDED: [(u16, u64); 69] = [
         (0, 11869675149136531215),
         (1, 8488235150602102843),
         (2, 17063003863119921987),
@@ -1593,6 +1597,7 @@ mod tests {
         (159, 11123916881989000794),
         (188, 17063003863119921987),
         (552, 3774493592713014127),
+        (547, 8003617640832986907),
         (4, 4549470614421176727),
     ];
 }

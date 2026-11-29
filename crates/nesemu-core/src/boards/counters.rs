@@ -41,6 +41,12 @@ impl Cycles {
     }
 }
 
+impl Default for Cycles {
+    fn default() -> Self {
+        Self::NEW
+    }
+}
+
 forge_state::state_fields!(Cycles { next, on });
 
 /// One name table, or two, as a chip's two bits choose them. The chips differ in the first two.
