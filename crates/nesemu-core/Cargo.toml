@@ -1,5 +1,5 @@
 [package]
-name = "halfdot-core"
+name = "nesemu-core"
 description = "The Nintendo Entertainment System as a library: a core that any front end can be built on."
 version.workspace = true
 edition.workspace = true

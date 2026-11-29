@@ -10,8 +10,8 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.90"
 license = "GPL-3.0-or-later"
-repository = "https://github.com/emuforge/halfdot"
-homepage = "https://emuforge.org/halfdot/"
+repository = "https://github.com/emuforge/nesemu"
+homepage = "https://emuforge.org/nesemu/"
 # Released as binaries from GitHub, not as crates.
 publish = false
 

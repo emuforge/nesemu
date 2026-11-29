@@ -1,7 +1,7 @@
 # Attribution
 
-halfdot is a port, and so a derived work, of the project below. Its authors did the
-research that this emulator rests on. They have no part in halfdot: please report
+nesemu is a port, and so a derived work, of the project below. Its authors did the
+research that this emulator rests on. They have no part in nesemu: please report
 its problems here, and not to them.
 
 ## The base
@@ -20,22 +20,22 @@ its problems here, and not to them.
   front end (`libretro/`) and `nes_ntsc` (LGPL-2.1-or-later) are not ported.
 - **Commit:** `349bc90ce4963b73120104590b3d6d893c9df8ce` (2026-11-27)
 - **What is ported:**
-  - the processor (`crates/halfdot-core/src/cpu.rs`), from
+  - the processor (`crates/nesemu-core/src/cpu.rs`), from
     `source/core/NstCpu.cpp` and `NstCpu.hpp`;
-  - the picture, for NTSC (`crates/halfdot-core/src/ppu.rs`, and its registers
+  - the picture, for NTSC (`crates/nesemu-core/src/ppu.rs`, and its registers
     in `console.rs`), from `source/core/NstPpu.cpp` and `NstPpu.hpp`;
   - the sound unit's timing and DMA, for NTSC and without its sound
-    (`crates/halfdot-core/src/apu.rs` and `console.rs`), from
+    (`crates/nesemu-core/src/apu.rs` and `console.rs`), from
     `source/core/NstApu.cpp` and `NstApu.hpp`;
   - the controllers, frames and reads of nothing
-    (`crates/halfdot-core/src/console.rs`), from `source/core/NstMachine.cpp`,
+    (`crates/nesemu-core/src/console.rs`), from `source/core/NstMachine.cpp`,
     `source/core/input/NstInpPad.cpp` and `source/core/board/NstBoard.cpp`.
 
 Its license is in `licenses/nestopia-COPYING`.
 
 ## Others
 
-Used to test, and not part of halfdot:
+Used to test, and not part of nesemu:
 
 - **AccuracyCoin**, by Chris Siebert, MIT:
   <https://github.com/100thCoin/AccuracyCoin>, commit

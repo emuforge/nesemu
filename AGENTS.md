@@ -1,6 +1,6 @@
-# halfdot: rules for agents and humans
+# nesemu: rules for agents and humans
 
-halfdot is a Nintendo Entertainment System emulator core in Rust, part of
+nesemu is a Nintendo Entertainment System emulator core in Rust, part of
 [emuforge](https://emuforge.org). Start from the
 [harness](https://github.com/emuforge/harness): it has
 [the ten commandments](https://github.com/emuforge/harness/blob/main/guides/commandments.md)
@@ -25,13 +25,13 @@ work together. They all hold here. MUST, SHOULD and MAY are used as in RFC 2119.
 
 - Every crate has `#![forbid(unsafe_code)]`. A crate that cannot is named here,
   with the reason, and each `unsafe` block says why it is sound.
-- `crates/halfdot-core` is a core that others build on, through emuforge's own
+- `crates/nesemu-core` is a core that others build on, through emuforge's own
   interface. It has no code for libretro or any other front end. Its settings are
   data. A game can be unloaded and another loaded, and several cores can run at
   once.
 - It is published as one binary for each platform: standalone, `--core`, a library
   with the C API, and a libretro core. How it is started decides which. The modes
-  the wrapping and the button mapping are forge's, and halfdot has none of its own.
+  the wrapping and the button mapping are forge's, and nesemu has none of its own.
   The core only gives its controllers and
   their default mapping, as data. The menu overlay is on in standalone mode only.
 - The core has the

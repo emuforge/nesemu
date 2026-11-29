@@ -1,6 +1,6 @@
 # Features
 
-halfdot has the
+nesemu has the
 [base](https://github.com/emuforge/harness/blob/main/guides/commandments.md#the-base)
 that every emuforge core has, and emulates the Nintendo Entertainment System's hardware. **State** is
 *done*, *planned*, *to be surveyed*, or *not for this console* with the reason.
@@ -35,6 +35,6 @@ that every emuforge core has, and emulates the Nintendo Entertainment System's h
 
 Everything else is an
 [extra](https://github.com/emuforge/harness/blob/main/guides/commandments.md#extras):
-an optional crate that plugs in. The plug points that halfdot has are named here.
+an optional crate that plugs in. The plug points that nesemu has are named here.
 There are none yet. Playing back movies to test
 the core is the lab's work.

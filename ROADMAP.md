@@ -1,6 +1,6 @@
 # Roadmap
 
-Where halfdot is going. `docs/status.md` says where it is.
+Where nesemu is going. `docs/status.md` says where it is.
 
 1. **The base**: survey, license and attribution, built and traced as the
    reference.

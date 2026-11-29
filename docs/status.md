@@ -26,7 +26,7 @@ and what is missing here. Take a row out when a test shows that it is kept.
 | | Missing |
 |---|---|
 | 1. The interface | all of it: it comes with this core |
-| 2. One binary | halfdot is only a Rust library |
+| 2. One binary | nesemu is only a Rust library |
 | 3. Stands alone, steps aside | there is no mode yet |
 | 4. Button mapping | there is none: the console's buttons are passed in as they are |
 | 5. The base and settings | most of the base (`docs/features.md`), and there is no list of settings |

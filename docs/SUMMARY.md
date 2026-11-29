@@ -1,6 +1,6 @@
 # Summary
 
-[halfdot](README.md)
+[nesemu](README.md)
 
 - [Status](status.md)
 - [Features](features.md)
