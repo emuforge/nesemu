@@ -846,6 +846,7 @@ mod tests {
             work: 0x2000,
             battery: true,
             device: 0,
+            pal_only: false,
         }
     }
 

@@ -1,0 +1,23 @@
+[package]
+name = "nesemu-lab"
+description = "The nesemu compatibility lab: games run without a window, unattended."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+nesemu-core = { path = "../../crates/nesemu-core" }
+forge-app = { git = "https://github.com/emuforge/forge", rev = "12193a714588ae378c1940cafc71d391af5add12" }
+# What every emuforge lab shares, at one commit.
+forge-lab = { git = "https://github.com/emuforge/forge", rev = "12193a714588ae378c1940cafc71d391af5add12" }
+jpeg-encoder = "0.7"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

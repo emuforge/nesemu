@@ -252,6 +252,11 @@ impl Cpu {
         self.wires.now = 9 * CYCLE;
     }
 
+    /// Whether an instruction has stopped the processor, until a reset.
+    pub fn is_jammed(&self) -> bool {
+        self.jammed
+    }
+
     /// The registers, as a trace shows them.
     pub fn registers(&self) -> Registers {
         Registers {

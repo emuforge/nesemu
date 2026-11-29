@@ -13,4 +13,4 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-forge-state = { git = "https://github.com/emuforge/forge", rev = "3805edc51af91c7238c1492fbd9d58c17f0ac8b2" }
+forge-state = { git = "https://github.com/emuforge/forge", rev = "12193a714588ae378c1940cafc71d391af5add12" }

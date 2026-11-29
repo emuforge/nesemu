@@ -863,6 +863,8 @@ pub trait Nes: Send {
     fn run_frame(&mut self, input: Input);
     /// See [`Console::reset`].
     fn reset(&mut self);
+    /// See [`Cpu::is_jammed`].
+    fn is_jammed(&self) -> bool;
     /// Changes what is plugged in.
     fn plug_in(&mut self, controllers: Controllers);
     /// What is plugged in. At first, it is what the game's header says.
@@ -891,6 +893,9 @@ impl<B: Board> Nes for Console<B> {
     }
     fn reset(&mut self) {
         Console::reset(self);
+    }
+    fn is_jammed(&self) -> bool {
+        self.cpu.is_jammed()
     }
     fn plug_in(&mut self, controllers: Controllers) {
         if self.machine.ports.kind != controllers {

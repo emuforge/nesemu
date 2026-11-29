@@ -63,6 +63,9 @@ GPL.
 
 Used to test, and not part of nesemu:
 
+- **No-Intro:** <https://no-intro.org>. The names of the releases in the lab's
+  list (`apps/nesemu-lab/games.tsv`) are as in its sets. The hashes are of a
+  person's own files. Nothing else of it is used.
 - **AccuracyCoin**, by Chris Siebert, MIT:
   <https://github.com/100thCoin/AccuracyCoin>, commit
   `fa5e13463e497626cc3c460662f9d56a08d75603`. An accuracy test program.

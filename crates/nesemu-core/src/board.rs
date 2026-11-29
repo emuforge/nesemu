@@ -128,6 +128,9 @@ pub struct Cartridge {
     pub battery: bool,
     /// The number of what players use, if the header says so.
     pub device: u8,
+    /// Whether the header says that it is only for PAL or Dendy consoles, which are not
+    /// emulated: it would run too fast, and could go wrong.
+    pub pal_only: bool,
 }
 
 impl Cartridge {
@@ -194,6 +197,7 @@ impl Cartridge {
             work,
             battery: header[6] & 2 != 0,
             device: if new { header[15] & 0x3f } else { 0 },
+            pal_only: new && header[12] & 1 != 0,
         })
     }
 }
@@ -294,6 +298,17 @@ mod tests {
         let mut new = file(1, 1, [0x10, 0x48]);
         new[8] = 2;
         assert_eq!(Cartridge::read(&new).map(|c| c.mapper), Ok(0x241));
+    }
+
+    #[test]
+    fn only_a_new_header_says_that_a_game_is_only_for_pal_or_dendy() {
+        for (format, timing, pal_only) in
+            [(8, 0, false), (8, 1, true), (8, 2, false), (8, 3, true), (0, 1, false)]
+        {
+            let mut game = file(1, 1, [0, format]);
+            game[12] = timing;
+            assert_eq!(Cartridge::read(&game).map(|c| c.pal_only), Ok(pal_only));
+        }
     }
 
     #[test]
