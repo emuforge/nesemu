@@ -11,7 +11,7 @@ cargo build --release
 target/release/nesemu game.zip       # or game.nes; --help has the keys
 ```
 
-- **Documentation:** <https://emuforge.org/nesemu/>
+- **Documentation:** <https://emuforge.org/emulators/nesemu/docs/>
 - **Builds:** each commit to `main` is a pre-release on the
   [releases page](https://github.com/emuforge/nesemu/releases), for Linux x86-64.
   A download is not executable yet: `chmod +x nesemu-*.AppImage`.

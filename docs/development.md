@@ -25,7 +25,19 @@ Linux. With `--frames`, it says how long it took, how often it was late, and how
 often there was too little sound. For unattended runs, use `--volume 0` and a
 data folder of their own.
 
-`tools/check.sh` also needs `cargo install --locked cargo-deny mdbook`.
+`tools/check.sh` also needs two tools:
+
+```
+cargo install --locked cargo-deny
+cargo install --locked --git https://github.com/emuforge/forge forge-docs
+```
+
+## This documentation
+
+It is the Markdown in `docs/`, and emuforge.org makes the pages. A new page goes
+in `docs/SUMMARY.md`. A page starts with its one `#` heading and has no HTML, and
+its links to other files are relative. `forge-docs check .` says what is wrong.
+A change on `main` is on the site after its next hourly build.
 
 ## A release build
 

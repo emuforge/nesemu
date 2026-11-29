@@ -7,11 +7,6 @@ permissions:
   contents: read
 jobs:
   emulator:
-    permissions:
-      contents: read
-      actions: read
-      pages: write
-      id-token: write
     uses: emuforge/forge/.github/workflows/emulator.yml@main
   # The Linux packages, published as a pre-release for each commit to main.
   release:
