@@ -209,7 +209,7 @@ impl Cartridge {
             184 => "Sunsoft-1",
             185 => "CNROM with protection",
             206 => "DxROM",
-            207 => "X1-005 with one name table",
+            207 => "X1-005 with banks of name tables",
             210 if self.submapper == 1 => "Namco 175",
             210 => "Namco 340",
             _ => "unknown",

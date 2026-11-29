@@ -39,6 +39,11 @@ standalone app. The base and its license are in `ATTRIBUTION.md`.
   Sunsoft-1 and Sunsoft-2, UN1ROM, UNROM M5, CNROM with protection, and others
   made of common chips. These start with the name tables that the base starts
   them with, whatever the header says. The Jaleco boards that speak are silent.
+- **Where it differs from the base:** mapper 207's two large pattern banks each
+  choose the name tables of their own half of the screen, as in
+  [its documentation](https://www.nesdev.org/wiki/INES_Mapper_207). Protected CNROMs
+  (mapper 185) use the header's submapper, as in
+  [theirs](https://www.nesdev.org/wiki/INES_Mapper_185), so four more of them start.
 - **Controllers:** two or four standard ones, a light gun, a Power Pad or a
   paddle: what an NES 2.0 header says, or what the menu says. The mouse is the
   light gun and the paddle, and the keyboard has the Power Pad. There is no Power

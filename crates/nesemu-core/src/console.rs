@@ -1030,7 +1030,7 @@ pub fn load(file: &[u8], ram_fill: u8) -> Result<Box<dyn Nes>, LoadError> {
         (119, _) => on(Banked::new(&c, Mmc3::TQROM)?, made),
         (154, _) => on(Banked::new(&c, Dxrom::N34XX)?, made),
         (88 | 206, _) => on(Banked::new(&c, Dxrom::NEW)?, made),
-        (207, _) => on(Banked::new(&c, X1005::ONE_SCREEN)?, made),
+        (207, _) => on(Banked::new(&c, X1005::BANKS_NAMES)?, made),
         (210, 1) => on(Banked::new(&c, Namco340::N175)?, made),
         (210, _) => on(Banked::new(&c, Namco340::NEW)?, made),
         (n, submapper) => match Latch::of(n, submapper) {
@@ -1469,7 +1469,7 @@ mod tests {
                 95 => add!(Banked::new(&c, Dxrom::N3425)),
                 154 => add!(Banked::new(&c, Dxrom::N34XX)),
                 88 | 206 => add!(Banked::new(&c, Dxrom::NEW)),
-                207 => add!(Banked::new(&c, X1005::ONE_SCREEN)),
+                207 => add!(Banked::new(&c, X1005::BANKS_NAMES)),
                 22 => add!(Banked::new(&c, Vrc24::VRC2A)),
                 23 => add!(Banked::new(&c, Vrc24::VRC2B)),
                 21 | 25 => add!(Banked::new(&c, Vrc24::<true>::of(mapper.into(), 0).unwrap())),

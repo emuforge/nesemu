@@ -190,23 +190,27 @@ impl Mapper for Vrc1 {
 
 forge_state::state_fields!(Vrc1 { patterns });
 
-/// X1-005, mapper 80. Its registers and its 128 bytes of memory are below `$8000`. On the board
-/// of mapper 207 a bit of each pattern bank chooses the one name table.
+/// X1-005, mapper 80. Its registers and its 128 bytes of memory are below `$8000`.
+///
+/// On the board of mapper 207 the highest bit of a pattern bank chooses a name table instead. The
+/// chip takes a name table for patterns at the same place, so the bank at `$0000` has the two
+/// upper ones and the bank at `$0800` the two lower ones. This differs
+/// from the base, and follows <https://www.nesdev.org/wiki/INES_Mapper_207>.
 #[derive(Clone, Copy, Debug)]
 pub struct X1005 {
     /// The memory is there only while this is [`UNLOCKED`].
     lock: u8,
     /// Whether this is mapper 207. It never changes.
-    one_screen: bool,
+    banks_names: bool,
 }
 
 const UNLOCKED: u8 = 0xa3;
 
 impl X1005 {
     /// The chip when it is turned on.
-    pub const NEW: Self = Self { lock: 0, one_screen: false };
+    pub const NEW: Self = Self { lock: 0, banks_names: false };
     /// The same on the board of mapper 207.
-    pub const ONE_SCREEN: Self = Self { one_screen: true, ..Self::NEW };
+    pub const BANKS_NAMES: Self = Self { banks_names: true, ..Self::NEW };
 }
 
 impl Mapper for X1005 {
@@ -214,7 +218,7 @@ impl Mapper for X1005 {
         memory.work = vec![0; 0x80].into();
         memory.work_readable = false;
         memory.work_writable = false;
-        memory.name_banks = if self.one_screen { [0; 4] } else { HORIZONTAL };
+        memory.name_banks = if self.banks_names { [0; 4] } else { HORIZONTAL };
     }
     fn before_write(&self, _now: Clock, _address: u16, _data: u8) -> Option<Clock> {
         None
@@ -232,24 +236,25 @@ impl Mapper for X1005 {
     }
     fn before_write_low(&self, address: u16) -> Option<Clock> {
         match address {
-            0x7ef0..0x7ef6 => Some(self.one_screen.into()),
-            0x7ef6 | 0x7ef7 => Some(1),
+            0x7ef0 | 0x7ef1 => Some(self.banks_names.into()),
+            0x7ef2..0x7ef6 => Some(0),
+            0x7ef6 | 0x7ef7 if !self.banks_names => Some(1),
             _ => None,
         }
     }
     fn write_low(&mut self, memory: &mut Memory, _wires: &mut Wires, address: u16, data: u8) {
         let bank = usize::from(data);
         match address {
-            0x7ef0..0x7ef6 => {
-                match usize::from(address - 0x7ef0) {
-                    i @ 0..2 => memory.map_patterns(2 * i, 2, bank >> 1),
-                    i => memory.map_patterns(i + 2, 1, bank),
+            0x7ef0..0x7ef6 => match usize::from(address - 0x7ef0) {
+                i @ 0..2 => {
+                    memory.map_patterns(2 * i, 2, bank >> 1);
+                    if self.banks_names {
+                        memory.name_banks[2 * i..][..2].fill(data >> 7);
+                    }
                 }
-                if self.one_screen {
-                    memory.name_banks = [data >> 7; 4];
-                }
-            }
-            0x7ef6 | 0x7ef7 if !self.one_screen => {
+                i => memory.map_patterns(i + 2, 1, bank),
+            },
+            0x7ef6 | 0x7ef7 if !self.banks_names => {
                 memory.name_banks = if data & 1 != 0 { VERTICAL } else { HORIZONTAL };
             }
             0x7ef8 | 0x7ef9 => self.lock = data,
@@ -523,9 +528,6 @@ mod tests {
         assert_eq!(patterns(&mut board), [0, 1, 8, 9, 4, 5, 6, 9]);
         assert_eq!(programs(&mut board), [3, 1, 4, 15]);
         assert_eq!(board.memory.name_banks, VERTICAL);
-        let mut board = Banked::new(&cartridge(16, 16), X1005::ONE_SCREEN).unwrap();
-        write(&mut board, &[(0x7ef0, 0x80), (0x7ef6, 1)]);
-        assert_eq!(board.memory.name_banks, [1; 4]);
     }
 
     #[test]
@@ -572,5 +574,21 @@ mod tests {
         assert_eq!(board.read(&mut w, 0x7801), Some(0x78), "it is off");
         write(&mut board, &[(0xc000, 1)]);
         assert_eq!(board.read(&mut w, 0x7801), Some(7));
+    }
+
+    /// This is the hardware's, and differs from the base.
+    #[test]
+    fn each_large_pattern_bank_of_mapper_207_has_one_half_of_the_name_tables() {
+        let mut board = Banked::new(&cartridge(16, 16), X1005::BANKS_NAMES).unwrap();
+        for (address, data, names) in [
+            (0x7ef0, 0x80, [1, 1, 0, 0]),
+            (0x7ef1, 0x80, [1, 1, 1, 1]),
+            (0x7ef0, 0x00, [0, 0, 1, 1]),
+            (0x7ef2, 0x80, [0, 0, 1, 1]),
+            (0x7ef6, 0x01, [0, 0, 1, 1]),
+        ] {
+            write(&mut board, &[(address, data)]);
+            assert_eq!(board.memory.name_banks, names, "{address:x}");
+        }
     }
 }
