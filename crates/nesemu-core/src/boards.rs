@@ -11,6 +11,7 @@ use crate::ppu::DOT;
 use forge_state::{StateIo, Stateful};
 
 pub mod counters;
+pub mod mmc5;
 
 /// Which of the cartridge's name tables is seen at each of the four addresses.
 type Names = [u8; 4];

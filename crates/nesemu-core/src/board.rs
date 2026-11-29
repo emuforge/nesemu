@@ -1,6 +1,7 @@
 //! Cartridges: the file's header, and the boards.
 
 use crate::cpu::{Clock, Wires};
+use crate::ppu::View;
 use forge_state::StateIo;
 use std::fmt;
 
@@ -11,6 +12,8 @@ pub trait Board: Clone + Send + 'static {
     const WATCHES: bool = false;
     /// Whether the board counts the processor's cycles, and so has to see each instruction's end.
     const COUNTS: bool = false;
+    /// Whether the board has to know what the PPU does.
+    const SEES_PPU: bool = false;
     /// Reads the program, at `$8000-$FFFF`.
     fn program(&mut self, address: u16) -> u8;
     /// Reads `$4020-$7FFF`, or nothing when nothing answers there.
@@ -44,6 +47,14 @@ pub trait Board: Clone + Send + 'static {
     /// Dot 320 of a line that is drawn, and of the one before the first.
     #[inline(always)]
     fn sprites_end(&mut self, _wires: &mut Wires) {}
+    /// What the PPU is like now. It comes before what can depend on it, if the board asks.
+    fn see_ppu(&mut self, _view: View) {}
+    /// Whether the PPU has to catch up before the board counts until now.
+    fn needs_ppu(&self, _now: Clock) -> bool {
+        false
+    }
+    /// `$2001` is about to be written, and whether the PPU draws then.
+    fn mask_written(&mut self, _on: bool) {}
     /// Counts the processor's cycles until now.
     fn count_cycles(&mut self, _wires: &mut Wires) {}
     /// Starts counting from the next frame.
@@ -119,6 +130,7 @@ impl Cartridge {
             2 => "UxROM",
             3 => "CNROM",
             4 => "MMC3",
+            5 => "MMC5",
             7 => "AxROM",
             9 => "MMC2",
             13 => "CPROM",

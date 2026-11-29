@@ -10,6 +10,7 @@ use crate::{
     apu::Apu,
     board::{Board, Cartridge, LoadError, Nrom},
     boards::counters::{Fme7, Ss88006},
+    boards::mmc5::Mmc5,
     boards::{Axrom, Banked, Bnrom, Cnrom, Cprom, Dxrom, Gxrom, Mmc1, Mmc2, Mmc3, Uxrom},
     cpu::{Bus, CYCLE, Clock, Cpu, NEVER, Wires},
     ppu::{self, DOT, HEIGHT, LINE, Ppu, VBLANK_END, WIDTH, ctrl, mask, status},
@@ -92,7 +93,7 @@ impl<B: Board> Bus for Machine<B> {
 
     fn run(&mut self, wires: &mut Wires) -> Clock {
         if B::COUNTS {
-            self.board.count_cycles(wires);
+            self.count_cycles(wires);
         }
         // The PPU comes first, as in the base. The cycles that DMA takes below are for the next
         // instruction to see: an interrupt in them is not one that this instruction has seen.
@@ -154,6 +155,17 @@ impl<B: Board> Machine<B> {
         data
     }
 
+    /// Lets the board count until now, with what it has to know of the PPU.
+    fn count_cycles(&mut self, wires: &mut Wires) {
+        if B::SEES_PPU {
+            if self.board.needs_ppu(wires.now) {
+                self.update(wires, 0);
+            }
+            self.board.see_ppu(self.ppu.view());
+        }
+        self.board.count_cycles(wires);
+    }
+
     /// Does the DMA that is due, and then lets the PPU catch up to some time from now.
     #[inline(always)]
     fn update_for(&mut self, wires: &mut Wires, ahead: Clock, address: u16) {
@@ -204,6 +216,9 @@ impl<B: Board> Machine<B> {
                 wires.bus & 0xe0 | self.pads[usize::from(address & 1)].read()
             }
             _ => {
+                if B::SEES_PPU && (0x5000..0x6000).contains(&address) {
+                    self.count_cycles(wires);
+                }
                 if address >= 0x4020
                     && let Some(data) = self.board.read(wires, address)
                 {
@@ -264,6 +279,9 @@ impl<B: Board> Machine<B> {
                 if let Some(ahead) = self.board.before_write(wires.now, address, data) {
                     self.update(wires, ahead);
                 }
+                if B::SEES_PPU && address < 0x6000 {
+                    self.count_cycles(wires);
+                }
                 self.board.write(wires, address, data);
             }
             _ => {}
@@ -297,6 +315,10 @@ impl<B: Board> Machine<B> {
     /// One write counts at two times: grey and the tint change colours that were already chosen,
     /// while what is shown changes earlier stages, and is seen later.
     fn write_ppu_mask(&mut self, wires: &mut Wires, data: u8) {
+        if B::SEES_PPU {
+            self.count_cycles(wires);
+            self.board.mask_written(data & mask::RENDERING != 0);
+        }
         self.dma(wires, 0);
         let at = wires.now;
         if at > self.ppu.position() + DOT {
@@ -897,6 +919,7 @@ pub fn load(file: &[u8], ram_fill: u8) -> Result<Box<dyn Nes>, LoadError> {
         (4, 1) => on(Banked::new(&c, Mmc3::MMC6)?, ram_fill),
         (4, 3) => on(Banked::new(&c, Mmc3::MC_ACC)?, ram_fill),
         (4, _) => on(Banked::new(&c, Mmc3::NEW)?, ram_fill),
+        (5, _) => on(Mmc5::new(&c)?, ram_fill),
         (7, _) => on(Banked::new(&c, Axrom)?, ram_fill),
         (9, _) => on(Banked::new(&c, Mmc2::NEW)?, ram_fill),
         (13, _) => {
@@ -1022,7 +1045,7 @@ mod tests {
             file.extend((0..usize::from(patterns) * 0x2000).map(|i| ((i * 7) >> 3) as u8));
             file
         };
-        [0, 1, 2, 3, 4, 7, 9, 13, 18, 34, 47, 66, 69, 118, 119, 206]
+        [0, 1, 2, 3, 4, 5, 7, 9, 13, 18, 34, 47, 66, 69, 118, 119, 206]
             .map(|mapper| (mapper, file(mapper)))
             .into()
     }
@@ -1130,6 +1153,7 @@ mod tests {
                 2 => add!(Banked::new(&c, Uxrom)),
                 3 => add!(Banked::new(&c, Cnrom)),
                 4 => add!(Banked::new(&c, Mmc3::NEW)),
+                5 => add!(Mmc5::new(&c)),
                 7 => add!(Banked::new(&c, Axrom)),
                 9 => add!(Banked::new(&c, Mmc2::NEW)),
                 13 => {
@@ -1153,12 +1177,13 @@ mod tests {
         assert_eq!(shapes, RECORDED);
     }
 
-    const RECORDED: [(u8, u64); 17] = [
+    const RECORDED: [(u8, u64); 18] = [
         (0, 12574323497332282798),
         (1, 546414046220618680),
         (2, 17993804701814046358),
         (3, 1234394160802227416),
         (4, 15064261824593041950),
+        (5, 2004238760920243938),
         (7, 1234394160802227416),
         (9, 5188390622105709104),
         (13, 12065023241978711024),

@@ -232,6 +232,21 @@ enum Next {
     Frame,
 }
 
+/// What a board can know of the PPU.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct View {
+    /// Whether it draws, outside of vertical blanking: `$2001`.
+    pub on: bool,
+    /// Whether sprites are 16 lines tall.
+    pub tall: bool,
+    /// Whether it is after the last line and before the pre-render line.
+    pub blank: bool,
+    /// Whether its line is one that is seen.
+    pub visible: bool,
+    /// Whether this frame is a dot shorter, as it is now.
+    pub short: bool,
+}
+
 /// The PPU.
 #[derive(Clone, Debug)]
 pub struct Ppu {
@@ -341,6 +356,19 @@ impl Ppu {
     #[inline(always)]
     pub fn is_drawing(&self) -> bool {
         self.mask & mask::RENDERING != 0 && self.line != VBLANK
+    }
+
+    /// What a board can know of it.
+    #[inline(always)]
+    pub fn view(&self) -> View {
+        let on = self.mask & mask::RENDERING != 0;
+        View {
+            on,
+            tall: self.ctrl & ctrl::TALL != 0,
+            blank: self.line == VBLANK,
+            visible: (0..VBLANK).contains(&self.line),
+            short: on && self.odd,
+        }
     }
 
     /// Where the PPU is, in master clocks since the frame began.
@@ -855,6 +883,9 @@ impl Ppu {
             257 => {
                 // Nothing uses this byte, but it is on the bus. The address is still the old one.
                 self.bus.data = board.name(self.bus.seen());
+                if B::SEES_PPU {
+                    board.see_ppu(self.view());
+                }
                 board.sprites_start(wires);
                 self.scroll.reset_x();
                 self.step_second(1);
@@ -866,6 +897,9 @@ impl Ppu {
             320 => {
                 self.step_second(1);
                 self.open_name(wires, board);
+                if B::SEES_PPU {
+                    board.see_ppu(self.view());
+                }
                 board.sprites_end(wires);
                 let units = &self.sprites.units;
                 while let Some(last) = self.sprites.active.checked_sub(1)
@@ -1089,6 +1123,9 @@ impl Ppu {
             }
             256 => self.dot = 257,
             257 => {
+                if B::SEES_PPU {
+                    board.see_ppu(self.view());
+                }
                 board.sprites_start(wires);
                 self.dot = 258;
             }
@@ -1098,6 +1135,9 @@ impl Ppu {
             }
             258..=320 => {
                 self.dot = 321;
+                if B::SEES_PPU {
+                    board.see_ppu(self.view());
+                }
                 board.sprites_end(wires);
                 self.sprites.write = 0;
                 self.sprites.index = 0;
