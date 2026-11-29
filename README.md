@@ -1,4 +1,6 @@
-# nesemu
+<p align="center">
+  <img src="assets/logo/nesemu-text.svg" alt="nesemu" width="420">
+</p>
 
 A Nintendo Entertainment System emulator core in Rust, part of [emuforge](https://emuforge.org).
 
