@@ -30,6 +30,9 @@ pub struct Memory {
     pattern_banks: [usize; 8],
     /// Where the patterns that can be written start. Those before are the cartridge's.
     pattern_ram: usize,
+    /// Whether a header says that the program answers writes too: submapper 2 of mappers 2, 3
+    /// and 7.
+    conflicts: bool,
     names: Box<[u8; 0x1000]>,
     name_banks: Names,
     four_screens: bool,
@@ -64,6 +67,7 @@ impl Memory {
             program: pad(&cartridge.program),
             program_banks: [0; 4],
             pattern_ram: if ram { 0 } else { patterns.len() },
+            conflicts: matches!(cartridge.mapper, 2 | 3 | 7) && cartridge.submapper == 2,
             patterns,
             pattern_banks: [0; 8],
             names: Box::new([NAMES_AT_POWER_ON; 0x1000]),
@@ -114,10 +118,15 @@ impl Memory {
     }
 
     /// What is on the bus when the program answers a write too: a bit is set only when both
-    /// set it.
+    /// set it. Not every one of the boards that can have this does.
     fn conflict(&self, address: u16, data: u8) -> u8 {
         let bank = self.program_banks[usize::from(address >> 13 & 3)];
         data & self.program[bank + usize::from(address & 0x1fff)]
+    }
+
+    /// What is on the bus in a write, if the header says whether the program answers too.
+    fn written(&self, address: u16, data: u8) -> u8 {
+        if self.conflicts { self.conflict(address, data) } else { data }
     }
 
     fn read_work(&self, address: u16) -> Option<u8> {
@@ -320,8 +329,8 @@ impl Mapper for Uxrom {
     fn before_write(&self, _now: Clock, _address: u16, _data: u8) -> Option<Clock> {
         None
     }
-    fn write(&mut self, memory: &mut Memory, _wires: &mut Wires, _address: u16, data: u8) {
-        memory.map_program(0, 2, data.into());
+    fn write(&mut self, memory: &mut Memory, _wires: &mut Wires, address: u16, data: u8) {
+        memory.map_program(0, 2, memory.written(address, data).into());
     }
 }
 
@@ -333,8 +342,8 @@ impl Mapper for Cnrom {
     fn before_write(&self, _now: Clock, _address: u16, _data: u8) -> Option<Clock> {
         Some(0)
     }
-    fn write(&mut self, memory: &mut Memory, _wires: &mut Wires, _address: u16, data: u8) {
-        memory.map_patterns(0, 8, data.into());
+    fn write(&mut self, memory: &mut Memory, _wires: &mut Wires, address: u16, data: u8) {
+        memory.map_patterns(0, 8, memory.written(address, data).into());
     }
 }
 
@@ -350,7 +359,8 @@ impl Mapper for Axrom {
     fn before_write(&self, _now: Clock, _address: u16, _data: u8) -> Option<Clock> {
         Some(DOT)
     }
-    fn write(&mut self, memory: &mut Memory, _wires: &mut Wires, _address: u16, data: u8) {
+    fn write(&mut self, memory: &mut Memory, _wires: &mut Wires, address: u16, data: u8) {
+        let data = memory.written(address, data);
         memory.map_program(0, 4, data.into());
         memory.name_banks = [data >> 4 & 1; 4];
     }
@@ -1018,6 +1028,27 @@ mod tests {
         board.pattern(0x1fef);
         board.pattern(0x0fd8);
         assert_eq!((board.pattern(0), board.pattern(0x1000)), (4, 16));
+    }
+
+    #[test]
+    fn uxrom_cnrom_and_axrom_have_bus_conflicts_only_if_the_header_says_so() {
+        // Bank 0 of the program has only zeros at first.
+        for (submapper, bank) in [(0, 3), (1, 3), (2, 1)] {
+            let made = |mapper| {
+                let mut made = Cartridge { mapper, submapper, ..cartridge(16, 32) };
+                made.program[5] = 0x11;
+                made
+            };
+            let mut uxrom = Banked::new(&made(2), Uxrom).unwrap();
+            uxrom.write(&mut wires(), 0x8005, 3);
+            assert_eq!(uxrom.program(0x8000), 2 * bank);
+            let mut cnrom = Banked::new(&made(3), Cnrom).unwrap();
+            cnrom.write(&mut wires(), 0x8005, 3);
+            assert_eq!(cnrom.pattern(0), 8 * bank);
+            let mut axrom = Banked::new(&made(7), Axrom).unwrap();
+            axrom.write(&mut wires(), 0x8005, 0x13);
+            assert_eq!((axrom.program(0x8000), axrom.memory.name_banks), (4 * bank, [1; 4]));
+        }
     }
 
     #[test]

@@ -133,6 +133,17 @@ pub struct Cartridge {
     pub pal_only: bool,
 }
 
+/// How large a ROM is, by its byte of the header and four more bits. They are its number of
+/// units, or, when the bits are all set, a power of two times 1, 3, 5 or 7.
+fn rom_size(low: u8, high: u8, unit: usize) -> Option<usize> {
+    if high < 15 {
+        return Some((usize::from(high) << 8 | usize::from(low)) * unit);
+    }
+    // Larger ones are not those of any cartridge, and may not fit.
+    let power = u32::from(low >> 2);
+    (power < 28).then(|| (1 << power) * (usize::from(low & 3) * 2 + 1))
+}
+
 impl Cartridge {
     /// The name of its kind of board.
     pub fn board(&self) -> &'static str {
@@ -169,15 +180,13 @@ impl Cartridge {
         let mut mapper = u16::from(header[6] >> 4 | header[7] & 0xf0);
         if new {
             mapper |= u16::from(header[8] & 0x0f) << 8;
-            // Sizes of this kind are so large that no board here has them.
-            if header[9] != 0 {
-                return Err(LoadError::Size);
-            }
         }
+        let high = if new { header[9] } else { 0 };
+        let program = rom_size(header[4], high & 15, 0x4000).ok_or(LoadError::Size)?;
+        let patterns = rom_size(header[5], high >> 4, 0x2000).ok_or(LoadError::Size)?;
         let rest = if header[6] & 4 != 0 { rest.get(512..).unwrap_or(&[]) } else { rest };
-        let (program, rest) =
-            rest.split_at_checked(usize::from(header[4]) * 0x4000).ok_or(LoadError::TooShort)?;
-        let patterns = rest.get(..usize::from(header[5]) * 0x2000).ok_or(LoadError::TooShort)?;
+        let (program, rest) = rest.split_at_checked(program).ok_or(LoadError::TooShort)?;
+        let patterns = rest.get(..patterns).ok_or(LoadError::TooShort)?;
         // A size of 64 bytes, doubled this many times. Zero is none.
         let size = |shift: u8| if shift & 15 == 0 { 0 } else { 64usize << (shift & 15) };
         let (work, pattern_ram) = if new {
@@ -207,7 +216,7 @@ impl Cartridge {
 /// what it reads to a number that it keeps.
 pub const NAMES_AT_POWER_ON: u8 = 0xff;
 
-/// NROM, mapper 0: 16 or 32 KiB of program, and 8 KiB of patterns.
+/// NROM, mapper 0: 8, 16 or 32 KiB of program, and 8 KiB of patterns.
 #[derive(Clone, Debug)]
 pub struct Nrom {
     program: Box<[u8; 0x8000]>,
@@ -223,7 +232,7 @@ impl Nrom {
     pub fn new(cartridge: &Cartridge) -> Result<Self, LoadError> {
         let mut program = Box::new([0; 0x8000]);
         match cartridge.program.len() {
-            0x4000 | 0x8000 => {
+            0x2000 | 0x4000 | 0x8000 => {
                 for half in program.chunks_exact_mut(cartridge.program.len()) {
                     half.copy_from_slice(&cartridge.program);
                 }
@@ -319,6 +328,28 @@ mod tests {
         }
         assert_eq!(Cartridge::read(&whole), Err(LoadError::TooShort), "its trainer is missing");
         assert_eq!(Cartridge::read(&[0; 100]), Err(LoadError::NotACartridge));
+    }
+
+    #[test]
+    fn a_new_header_can_have_more_units_or_a_power_of_two() {
+        assert_eq!(rom_size(2, 0, 0x4000), Some(0x8000));
+        assert_eq!(rom_size(2, 1, 0x4000), Some(0x102 * 0x4000));
+        // 2 to the 13th, and 3 and 7 times 2 to the 14th.
+        let sizes = [0x34, 0x39, 0x3b].map(|low| rom_size(low, 15, 0x4000));
+        assert_eq!(sizes, [Some(0x2000), Some(0xc000), Some(0x1_c000)]);
+        assert!((0..=255).all(|low| rom_size(low, 15, 1).is_none_or(|size| size < 1 << 31)));
+        assert_eq!(rom_size(0xff, 15, 1), None);
+        // The smallest game, which is there four times.
+        let mut game = file(0, 1, [0, 8]);
+        game.extend([0x22; 0x2000]);
+        (game[4], game[9]) = (0x34, 0x0f);
+        let cartridge = Cartridge::read(&game).unwrap();
+        assert_eq!((cartridge.program.len(), cartridge.patterns.len()), (0x2000, 0x2000));
+        let mut board = Nrom::new(&cartridge).unwrap();
+        assert_eq!(board.program(0x8005), board.program(0xe005));
+        // The old format has no such bits.
+        game[7] = 0;
+        assert_eq!(Cartridge::read(&game), Err(LoadError::TooShort));
     }
 
     #[test]

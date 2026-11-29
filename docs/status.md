@@ -18,9 +18,10 @@ in a standalone app. The base and its license are in `ATTRIBUTION.md`.
 - **Cartridges:** NROM, MMC1, MMC2, MMC5 (without its sound, which a console for
   the US does not play), UxROM, CNROM, CPROM, AxROM, BNROM, GxROM,
   DxROM, SS88006 (without its speech), Namco 163 and FME-7 (without a 5B's sound), and MMC3 with its variants MC-ACC, MMC6, TxSROM, TQROM and QJ. MMC6 is
-  the only one with MMC3's revision A, as a header does not name it. Only
-  BNROM, CPROM and GxROM have bus conflicts. The board is the one that the header names, even when the
-  header is wrong.
+  the only one with MMC3's revision A, as a header does not name it. BNROM, CPROM
+  and GxROM have bus conflicts. So do UxROM, CNROM and AxROM, when the header says
+  so (submapper 2). The board, and how the name tables are arranged, are what the
+  header says, even when it is wrong.
 - **Controllers:** two or four standard ones, a light gun, a Power Pad or a
   paddle: what an NES 2.0 header says, or what the menu says. The mouse is the
   light gun and the paddle, and the keyboard has the Power Pad. There is no Power

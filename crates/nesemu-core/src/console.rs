@@ -738,6 +738,10 @@ impl<B: Board> Machine<B> {
         self.apu.run_to(wires.now);
         self.board.add_sound(wires.now, self.apu.sound.samples_mut());
         self.apu.end_frame(frame);
+        // The DMA above took cycles too, and time starts again from here.
+        if B::COUNTS {
+            self.count_cycles(wires);
+        }
         self.board.end_frame(frame);
         self.strobe_at = self.strobe_at.saturating_sub(frame);
     }
@@ -1221,6 +1225,29 @@ mod tests {
             }
             assert!(nes.ram()[0x11] > before, "mapper {mapper} goes on counting");
         }
+    }
+
+    #[test]
+    fn a_board_counts_the_cycles_of_dma_at_the_end_of_a_frame_too() {
+        let (_, game) = games().into_iter().find(|game| game.0 == 19).unwrap();
+        let mut console = Console::new(N163::new(&Cartridge::read(&game).unwrap()).unwrap(), 0);
+        (0..3).for_each(|_| console.run_frame([0, 0]));
+        let Console { cpu, machine } = &mut console;
+        // Time is moved on by hand below, so nothing else can be due in it.
+        machine.write(&mut cpu.wires, 0x4017, 0x40);
+        machine.apu.sound.begin_frame();
+        machine.ppu.begin_frame(&mut cpu.wires);
+        // The last instruction ends just before the frame does, and then DMA goes beyond it.
+        cpu.wires.now = cpu.wires.frame - 3 * CYCLE;
+        machine.board.write(&mut cpu.wires, 0x5000, 0);
+        machine.board.write(&mut cpu.wires, 0x5800, 0x80);
+        let began = cpu.wires.total();
+        cpu.wires.steal(4 * CYCLE);
+        machine.end_frame(&mut cpu.wires);
+        cpu.end_frame();
+        let cycles = (cpu.wires.total() - began) / u64::from(CYCLE);
+        let count = machine.board.read(&mut cpu.wires, 0x5000).unwrap();
+        assert_eq!((cycles, count), (4, 4));
     }
 
     #[test]
