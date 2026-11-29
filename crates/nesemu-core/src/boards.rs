@@ -1,5 +1,5 @@
 //! Boards that switch banks: mappers 1, 2, 3, 4, 7, 9, 10, 13, 34, 37, 47, 66, 76, 88, 95, 118,
-//! 119, 154 and 206. Those of other mappers are in modules of their own.
+//! 119, 154, 155 and 206. Those of other mappers are in modules of their own.
 //!
 //! Ported from Nestopia's `NstBoardMmc1`, `NstBoardUxRom`, `NstBoardCxRom`, `NstBoardMmc3`,
 //! `NstBoardAxRom`, `NstBoardAcclaimMcAcc`, `NstBoardTxRom`, `NstBoardGxRom`,
@@ -10,12 +10,14 @@ use crate::board::{Board, Cartridge, LoadError, NAMES_AT_POWER_ON};
 use crate::cpu::{Clock, IrqSource, Wires};
 use forge_state::{StateIo, Stateful};
 
+pub mod bandai;
 pub mod banks;
 pub mod counters;
 pub mod konami;
 pub mod latches;
 pub mod mmc5;
 pub mod n163;
+pub mod vrc6;
 
 /// Which of the cartridge's name tables is seen at each of the four addresses.
 type Names = [u8; 4];
@@ -248,7 +250,9 @@ pub trait Mapper: Clone + Send + 'static {
     fn pattern_read(&mut self, _memory: &mut Memory, _address: u16) {}
     /// See [`Board::address_changed`].
     #[inline(always)]
-    fn address_changed(&mut self, _wires: &mut Wires, _address: u16, _at: Clock) {}
+    fn address_changed(&mut self, _: &mut Memory, _: &mut Wires, _address: u16, _at: Clock) {}
+    /// See [`Board::add_sound`].
+    fn add_sound(&mut self, _now: Clock, _samples: &mut [i16]) {}
     /// See [`Board::count_cycles`].
     fn count_cycles(&mut self, _wires: &mut Wires) {}
     /// See [`Board::end_frame`].
@@ -329,7 +333,10 @@ impl<M: Mapper> Board for Banked<M> {
     }
     #[inline(always)]
     fn address_changed(&mut self, wires: &mut Wires, address: u16, at: Clock) {
-        self.mapper.address_changed(wires, address, at);
+        self.mapper.address_changed(&mut self.memory, wires, address, at);
+    }
+    fn add_sound(&mut self, now: Clock, samples: &mut [i16]) {
+        self.mapper.add_sound(now, samples);
     }
     fn count_cycles(&mut self, wires: &mut Wires) {
         self.mapper.count_cycles(wires);
@@ -604,6 +611,10 @@ impl Mapper for Dxrom {
 forge_state::state_fields!(Dxrom { control });
 
 /// MMC1, mapper 1, revision B2. Its registers are written one bit at a time.
+///
+/// MMC1A, mapper 155, always has its memory. The bit that turns a B's off has the bank's highest
+/// bit choose the half of 256 KiB that all of the program is from, with the fixed bank too. The
+/// base has only the first of these. See <https://www.nesdev.org/wiki/MMC1>.
 #[derive(Clone, Copy, Debug)]
 pub struct Mmc1 {
     /// Control, the two pattern banks, and the program bank.
@@ -612,11 +623,16 @@ pub struct Mmc1 {
     bits: u8,
     /// Writes before this are ignored, as they come right after one that resets the buffer.
     ready_at: Clock,
+    /// Whether it is MMC1A. It never changes.
+    is_a: bool,
 }
 
 impl Mmc1 {
     /// The chip when it is turned on.
-    pub const NEW: Self = Self { registers: [0x0f, 0, 0, 0], buffer: 0, bits: 0, ready_at: 0 };
+    pub const NEW: Self =
+        Self { registers: [0x0f, 0, 0, 0], buffer: 0, bits: 0, ready_at: 0, is_a: false };
+    /// MMC1A when it is turned on.
+    pub const MMC1A: Self = Self { is_a: true, ..Self::NEW };
 
     fn update(&self, memory: &mut Memory) {
         let [control, pattern, other_pattern, program] = self.registers.map(usize::from);
@@ -627,6 +643,10 @@ impl Mmc1 {
             3 => (program & 0xf, 0xf),
             _ => (program & 0xe, program & 0xf | 1),
         };
+        let [first, last] = [first, last].map(|bank| {
+            let direct = self.is_a && program & 0x10 != 0;
+            if direct { bank & 7 | program & 8 } else { bank }
+        });
         memory.map_program(0, 2, half | first);
         memory.map_program(2, 2, half | last);
         if control & 0x10 != 0 {
@@ -643,7 +663,7 @@ impl Mmc1 {
             _ => HORIZONTAL,
         };
         let size = memory.work.len();
-        memory.work_readable = program & 0x10 == 0 && size != 0;
+        memory.work_readable = (self.is_a || program & 0x10 == 0) && size != 0;
         memory.work_writable = memory.work_readable;
         if size >= 0x4000 {
             let bank = pattern >> if size == 0x4000 { 3 } else { 2 };
@@ -951,7 +971,7 @@ impl Mapper for Mmc3 {
         }
     }
     #[inline(always)]
-    fn address_changed(&mut self, wires: &mut Wires, address: u16, at: Clock) {
+    fn address_changed(&mut self, _: &mut Memory, wires: &mut Wires, address: u16, at: Clock) {
         self.lines.address_changed(wires, address, at);
     }
     fn end_frame(&mut self, frame: Clock) {
@@ -1028,6 +1048,19 @@ mod tests {
             board.write(&mut w, 0xe000, bit);
         }
         assert_eq!(programs(&mut board), [10, 11, 14, 15], "bank 5, and not a bit more");
+    }
+
+    #[test]
+    fn mmc1a_always_has_its_memory_and_can_move_its_fixed_bank() {
+        for (chip, readable, seen) in
+            [(Mmc1::NEW, false, [4, 5, 30, 31]), (Mmc1::MMC1A, true, [4, 5, 14, 15])]
+        {
+            let (mut board, mut w) = (Banked::new(&cartridge(32, 32), chip).unwrap(), wires());
+            for bit in [0, 1, 0, 0, 1] {
+                board.write(&mut w, 0xe000, bit);
+            }
+            assert_eq!((programs(&mut board), board.memory.work_readable), (seen, readable));
+        }
     }
 
     #[test]

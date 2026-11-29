@@ -9,12 +9,14 @@ use forge_state::{StateIo, Stateful};
 use crate::{
     apu::Apu,
     board::{Board, Cartridge, LoadError, Nrom, Pal},
-    boards::banks::{G101, Namco340, Sunsoft4, Tc0190, Vrc1, X1005},
+    boards::bandai::{Fcg, Karaoke, OekaKids},
+    boards::banks::{G101, Namco340, Sunsoft4, Tc0190, Vrc1, Vrc7, X1005, X1017},
     boards::counters::{Fme7, H3001, Ss88006, Sunsoft3},
     boards::konami::{Vrc3, Vrc24},
     boards::latches::Latch,
     boards::mmc5::Mmc5,
     boards::n163::N163,
+    boards::vrc6::Vrc6,
     boards::{Axrom, Banked, Bnrom, Cnrom, Cprom, Dxrom, Gxrom, Mmc1, Mmc2, Mmc3, NromWork, Uxrom},
     cpu::{Bus, Clock, Cpu, NEVER, Wires},
     input::{Controllers, Input, Pad, Ports},
@@ -1001,6 +1003,7 @@ pub fn load(file: &[u8], ram_fill: u8) -> Result<Box<dyn Nes>, LoadError> {
         }
         (18, _) => on(Banked::new(&c, Ss88006::NEW)?, made),
         (19, _) => on(N163::new(&c)?, made),
+        (24 | 26, _) => on(Banked::new(&c, Vrc6::new(c.mapper, c.pal))?, made),
         (22, _) => on(Banked::new(&c, Vrc24::VRC2A)?, made),
         (23, 0 | 3) => on(Banked::new(&c, Vrc24::VRC2B)?, made),
         (21 | 23 | 25, submapper) => {
@@ -1025,9 +1028,23 @@ pub fn load(file: &[u8], ram_fill: u8) -> Result<Box<dyn Nes>, LoadError> {
         (75, _) => on(Banked::new(&c, Vrc1::NEW)?, made),
         (76, _) => on(Banked::new(&c, Dxrom::N3446)?, made),
         (80, _) => on(Banked::new(&c, X1005::NEW)?, made),
+        (82, _) => on(Banked::new(&c, X1017::M82)?, made),
+        (85, _) => on(Banked::new(&c, Vrc7::NEW)?, made),
         (95, _) => on(Banked::new(&c, Dxrom::N3425)?, made),
+        (96, _) => {
+            // The old format cannot say that there are 32 KiB.
+            let c = Cartridge { pattern_ram: 0x8000, ..c };
+            on(Banked::new(&c, OekaKids::NEW)?, made)
+        }
         (118, _) => on(Banked::new(&c, Mmc3::TXSROM)?, made),
         (119, _) => on(Banked::new(&c, Mmc3::TQROM)?, made),
+        (155, _) => on(Banked::new(&c, Mmc1::MMC1A)?, made),
+        (188, _) => on(Banked::new(&c, Karaoke)?, made),
+        (552, _) => on(Banked::new(&c, X1017::M552)?, made),
+        (16 | 153 | 157 | 159, submapper) => {
+            let chip = Fcg::of(c.mapper, submapper).ok_or(LoadError::Mapper(c.mapper))?;
+            on(Banked::new(&c, chip)?, made)
+        }
         (154, _) => on(Banked::new(&c, Dxrom::N34XX)?, made),
         (88 | 206, _) => on(Banked::new(&c, Dxrom::NEW)?, made),
         (207, _) => on(Banked::new(&c, X1005::BANKS_NAMES)?, made),
@@ -1123,18 +1140,19 @@ mod tests {
 
     /// A file for each board: 128 KiB of program and patterns, or memory for them. The program
     /// counts in memory, plays sound, and draws.
-    fn games() -> Vec<(u8, Vec<u8>)> {
+    fn games() -> Vec<(u16, Vec<u8>)> {
         let program = [
             0xa9, 0x1e, 0x8d, 0x01, 0x20, 0xa9, 0x0f, 0x8d, 0x15, 0x40, 0xa9, 0xbf, 0x8d, 0x00,
             0x40, 0x8d, 0x0c, 0x40, 0xa9, 0x40, 0x8d, 0x02, 0x40, 0x8d, 0x03, 0x40, 0x8d, 0x0e,
             0x40, 0x8d, 0x0f, 0x40, 0xe6, 0x10, 0xd0, 0xfc, 0xe6, 0x11, 0xa5, 0x11, 0x8d, 0x00,
             0x60, 0x4c, 0x20, 0xe0,
         ];
-        let file = |mapper: u8| {
+        let file = |mapper: u16| {
             let (banks, patterns) = match mapper {
                 0 => (2, 1),
                 13 => (2, 0),
-                _ => (8, (mapper % 2) * 4),
+                96 | 153 | 157 | 188 => (8, 0),
+                _ => (8, (mapper % 2) as u8 * 4),
             };
             let mut file = vec![
                 b'N',
@@ -1143,10 +1161,15 @@ mod tests {
                 0x1a,
                 banks,
                 patterns,
-                mapper << 4 | if mapper == 0 { 0 } else { 2 },
-                mapper & 0xf0,
+                (mapper << 4) as u8 | if mapper == 0 { 0 } else { 2 },
+                (mapper & 0xf0) as u8,
             ];
             file.resize(16, 0);
+            if mapper > 0xff {
+                file[7] |= 8;
+                (file[8], file[10]) = ((mapper >> 8) as u8, 0x70);
+                file[11] = if patterns == 0 { 7 } else { 0 };
+            }
             if mapper == 185 {
                 // An old header cannot say which of these boards it is.
                 file[7] |= 8;
@@ -1164,7 +1187,8 @@ mod tests {
         [
             0, 1, 2, 3, 4, 5, 7, 9, 13, 18, 19, 34, 47, 66, 69, 118, 119, 206, 10, 32, 33, 37, 48,
             70, 72, 75, 76, 77, 78, 80, 86, 87, 88, 89, 92, 93, 94, 95, 97, 140, 152, 154, 180,
-            184, 185, 207, 21, 22, 23, 25, 65, 67, 68, 73, 210,
+            184, 185, 207, 21, 22, 23, 25, 65, 67, 68, 73, 210, 16, 24, 26, 82, 85, 96, 153, 155,
+            157, 159, 188, 552,
         ]
         .map(|mapper| (mapper, file(mapper)))
         .into()
@@ -1278,7 +1302,7 @@ mod tests {
 
     #[test]
     fn a_new_console_goes_on_from_a_state_as_the_old_one_does() {
-        let both = |(mapper, game): (u8, Vec<u8>)| [(mapper, pal(&game)), (mapper, game)];
+        let both = |(mapper, game): (u16, Vec<u8>)| [(mapper, pal(&game)), (mapper, game)];
         for (mapper, game) in games().into_iter().flat_map(both) {
             let mut old = load(&game, 0).unwrap();
             (0..20).for_each(|_| old.run_frame([1, 0].into()));
@@ -1470,15 +1494,28 @@ mod tests {
                 154 => add!(Banked::new(&c, Dxrom::N34XX)),
                 88 | 206 => add!(Banked::new(&c, Dxrom::NEW)),
                 207 => add!(Banked::new(&c, X1005::BANKS_NAMES)),
+                24 | 26 => add!(Banked::new(&c, Vrc6::new(mapper, false))),
+                82 => add!(Banked::new(&c, X1017::M82)),
+                552 => add!(Banked::new(&c, X1017::M552)),
+                85 => add!(Banked::new(&c, Vrc7::NEW)),
+                96 => {
+                    let c = Cartridge { pattern_ram: 0x8000, ..c };
+                    add!(Banked::new(&c, OekaKids::NEW));
+                }
+                155 => add!(Banked::new(&c, Mmc1::MMC1A)),
+                188 => add!(Banked::new(&c, Karaoke)),
+                16 | 153 | 157 | 159 => {
+                    add!(Banked::new(&c, Fcg::of(mapper, 0).unwrap()));
+                }
                 22 => add!(Banked::new(&c, Vrc24::VRC2A)),
                 23 => add!(Banked::new(&c, Vrc24::VRC2B)),
-                21 | 25 => add!(Banked::new(&c, Vrc24::<true>::of(mapper.into(), 0).unwrap())),
+                21 | 25 => add!(Banked::new(&c, Vrc24::<true>::of(mapper, 0).unwrap())),
                 65 => add!(Banked::new(&c, H3001::NEW)),
                 67 => add!(Banked::new(&c, Sunsoft3::NEW)),
                 68 => add!(Banked::new(&c, Sunsoft4::<false>::NEW)),
                 73 => add!(Banked::new(&c, Vrc3::NEW)),
                 210 => add!(Banked::new(&c, Namco340::NEW)),
-                n => add!(Banked::new(&c, Latch::of(n.into(), c.submapper).unwrap())),
+                n => add!(Banked::new(&c, Latch::of(n, c.submapper).unwrap())),
             }
         }
         let (_, game) = games().into_iter().find(|game| game.0 == 4).unwrap();
@@ -1488,7 +1525,7 @@ mod tests {
         assert_eq!(shapes, RECORDED);
     }
 
-    const RECORDED: [(u8, u64); 56] = [
+    const RECORDED: [(u16, u64); 68] = [
         (0, 11869675149136531215),
         (1, 8488235150602102843),
         (2, 17063003863119921987),
@@ -1544,6 +1581,18 @@ mod tests {
         (68, 14912382044450961868),
         (73, 18298531447269044565),
         (210, 17063003863119921987),
+        (16, 4692705580334466310),
+        (24, 16721180934791092920),
+        (26, 16721180934791092920),
+        (82, 3774493592713014127),
+        (85, 7496845050854005789),
+        (96, 17745428290777341028),
+        (153, 12990364368837097211),
+        (155, 8488235150602102843),
+        (157, 950955175619305142),
+        (159, 11123916881989000794),
+        (188, 17063003863119921987),
+        (552, 3774493592713014127),
         (4, 4549470614421176727),
     ];
 }

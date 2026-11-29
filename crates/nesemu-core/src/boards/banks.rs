@@ -1,12 +1,13 @@
 //! Chips that choose each bank with a register of its own: mappers 32, 33, 48, 68, 75,
-//! 80, 207 and 210.
+//! 80, 82, 85, 207, 210 and 552.
 //!
 //! Ported from Nestopia's `NstBoardIremG101`, `NstBoardTaitoTc0190fmc`,
 //! `NstBoardTaitoTc0190fmcPal16r4`, `NstBoardKonamiVrc1`, `NstBoardSunsoft4`,
-//! `NstBoardSunsoftDcs`, `NstBoardNamcot175`, `NstBoardNamcot340` and `NstBoardTaitoX1005`
-//! (`ATTRIBUTION.md`).
+//! `NstBoardSunsoftDcs`, `NstBoardNamcot175`, `NstBoardNamcot340`, `NstBoardTaitoX1005`,
+//! `NstBoardTaitoX1017` and `NstBoardKonamiVrc7` (`ATTRIBUTION.md`).
 
 use super::counters::names;
+use super::konami::VrcIrq;
 use super::{HORIZONTAL, Lines, Mapper, Memory, VERTICAL};
 use crate::cpu::{Clock, IrqSource, Wires};
 use forge_state::{StateIo, Stateful};
@@ -124,7 +125,7 @@ impl<const LINES: bool> Mapper for Tc0190<LINES> {
         }
     }
     #[inline(always)]
-    fn address_changed(&mut self, wires: &mut Wires, address: u16, at: Clock) {
+    fn address_changed(&mut self, _: &mut Memory, wires: &mut Wires, address: u16, at: Clock) {
         if LINES {
             self.lines.address_changed(wires, address, at);
         }
@@ -421,6 +422,151 @@ impl Mapper for Namco340 {
     }
 }
 
+/// X1-017: mapper 552, and mapper 82, which has the bits of a program bank in the order that was
+/// thought to be right once. It has 5 KiB of memory in three parts, and each has a key.
+///
+/// **It follows <https://www.nesdev.org/wiki/Taito_X1-017>, and differs from the base,** which has
+/// neither the keys nor mapper 552. No game uses its counter, so it is not here.
+#[derive(Clone, Copy, Debug)]
+pub struct X1017 {
+    patterns: [u8; 6],
+    control: u8,
+    keys: [u8; 3],
+    /// Whether this is mapper 552. It never changes.
+    reversed: bool,
+}
+
+impl X1017 {
+    /// The chip of mapper 552 when it is turned on.
+    pub const M552: Self =
+        Self { patterns: [0, 2, 4, 5, 6, 7], control: 0, keys: [0; 3], reversed: true };
+    /// The same with the program banks of mapper 82.
+    pub const M82: Self = Self { reversed: false, ..Self::M552 };
+
+    /// Where in the memory an address is, if it is there at all, and if its key is in place.
+    fn work_at(&self, address: u16) -> Option<(usize, bool)> {
+        let at = usize::from(address.checked_sub(0x6000)?);
+        let part = at / 0x800;
+        (at < 0x1400).then(|| (at, self.keys[part] == [0xca, 0x69, 0x84][part]))
+    }
+
+    fn update(&self, memory: &mut Memory) {
+        let swapped = if self.control & 2 != 0 { 4 } else { 0 };
+        for (i, &bank) in self.patterns.iter().enumerate() {
+            match i {
+                0..2 => memory.map_patterns((2 * i) ^ swapped, 2, usize::from(bank >> 1)),
+                _ => memory.map_patterns((i + 2) ^ swapped, 1, bank.into()),
+            }
+        }
+        memory.name_banks = if self.control & 1 != 0 { VERTICAL } else { HORIZONTAL };
+    }
+}
+
+impl Mapper for X1017 {
+    fn power_on(&mut self, memory: &mut Memory) {
+        memory.work = vec![0; 0x1400].into();
+        (memory.work_readable, memory.work_writable) = (false, false);
+        self.update(memory);
+    }
+    fn before_write(&self, _now: Clock, _address: u16, _data: u8) -> Option<Clock> {
+        None
+    }
+    fn write(&mut self, _: &mut Memory, _: &mut Wires, _: u16, _: u8) {}
+    fn read(&mut self, memory: &mut Memory, _wires: &mut Wires, address: u16) -> Option<u8> {
+        // The chip pulls the bus down, so what is not there is 0.
+        (address >= 0x6000).then(|| match self.work_at(address) {
+            Some((at, true)) => memory.work[at],
+            _ => 0,
+        })
+    }
+    fn before_write_low(&self, address: u16) -> Option<Clock> {
+        match address {
+            0x7ef0..0x7ef6 => Some(0),
+            0x7ef6 => Some(1),
+            _ => None,
+        }
+    }
+    fn write_low(&mut self, memory: &mut Memory, _wires: &mut Wires, address: u16, data: u8) {
+        match address {
+            0x7ef0..0x7ef6 => self.patterns[usize::from(address - 0x7ef0)] = data,
+            0x7ef6 => self.control = data & 3,
+            0x7ef7..0x7efa => return self.keys[usize::from(address - 0x7ef7)] = data,
+            0x7efa..0x7efd => {
+                let bank = if self.reversed { (data & 0x3f).reverse_bits() } else { data };
+                return memory.map_program(usize::from(address - 0x7efa), 1, (bank >> 2).into());
+            }
+            _ => {
+                if let Some((at, true)) = self.work_at(address) {
+                    memory.work[at] = data;
+                }
+                return;
+            }
+        }
+        self.update(memory);
+    }
+    fn state(&mut self, io: &mut StateIo) {
+        Stateful::state(self, io);
+    }
+}
+
+forge_state::state_fields!(X1017 { patterns, control, keys });
+
+/// VRC7, mapper 85, without its sound. Address line 3 or 4 chooses the second of two registers.
+#[derive(Clone, Copy, Debug)]
+pub struct Vrc7 {
+    irq: VrcIrq,
+}
+
+impl Vrc7 {
+    /// The chip when it is turned on.
+    pub const NEW: Self = Self { irq: VrcIrq::NEW };
+}
+
+impl Mapper for Vrc7 {
+    const COUNTS: bool = true;
+
+    fn power_on(&mut self, memory: &mut Memory) {
+        (0..3).for_each(|slot| memory.map_program(slot, 1, 0));
+        memory.name_banks = VERTICAL;
+    }
+    fn before_write(&self, _now: Clock, address: u16, _data: u8) -> Option<Clock> {
+        match address {
+            0xa000..0xe000 => Some(0),
+            0xe000..0xf000 if address & 0x38 == 0 => Some(1),
+            _ => None,
+        }
+    }
+    fn write(&mut self, memory: &mut Memory, wires: &mut Wires, address: u16, data: u8) {
+        let second = match address & 0x38 {
+            0 => false,
+            8 | 0x10 => true,
+            _ => return,
+        };
+        let bank = usize::from(data);
+        match (address >> 12, second) {
+            (8, _) => memory.map_program(second.into(), 1, bank),
+            (9, false) => memory.map_program(2, 1, bank),
+            (page @ 0xa..=0xd, _) => {
+                memory.map_patterns(usize::from(page - 0xa) * 2 + usize::from(second), 1, bank);
+            }
+            (0xe, false) => memory.name_banks = names(data, [VERTICAL, HORIZONTAL]),
+            (0xe, true) => self.irq.set_latch(wires, |_| data),
+            (0xf, false) => self.irq.set_control(wires, data),
+            (0xf, true) => self.irq.acknowledge(wires),
+            _ => {}
+        }
+    }
+    fn count_cycles(&mut self, wires: &mut Wires) {
+        self.irq.run(wires);
+    }
+    fn end_frame(&mut self, frame: Clock) {
+        self.irq.end_frame(frame);
+    }
+    fn state(&mut self, io: &mut StateIo) {
+        io.io(&mut self.irq);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::Banked;
@@ -589,6 +735,54 @@ mod tests {
         ] {
             write(&mut board, &[(address, data)]);
             assert_eq!(board.memory.name_banks, names, "{address:x}");
+        }
+    }
+
+    #[test]
+    fn x1017_has_a_key_for_each_part_of_its_memory_and_two_orders_of_bank_bits() {
+        let mut w = wires();
+        let mut board = Banked::new(&cartridge(16, 16), X1017::M552).unwrap();
+        for (key, number, at) in
+            [(0xca, 0x7ef7, 0x67ff), (0x69, 0x7ef8, 0x6800), (0x84, 0x7ef9, 0x73ff)]
+        {
+            write(&mut board, &[(at, 5)]);
+            assert_eq!(board.read(&mut w, at), Some(0), "{at:x} is locked");
+            write(&mut board, &[(number, key), (at, 6)]);
+            assert_eq!(board.read(&mut w, at), Some(6));
+            write(&mut board, &[(number, key + 1)]);
+            assert_eq!(board.read(&mut w, at), Some(0), "and locked again");
+            write(&mut board, &[(number, key)]);
+            assert_eq!(board.read(&mut w, at), Some(6));
+        }
+        assert_eq!((board.read(&mut w, 0x7400), board.read(&mut w, 0x5fff)), (Some(0), None));
+        write(&mut board, &[(0x7efa, 0x30), (0x7efb, 0x08), (0x7efc, 0x04)]);
+        assert_eq!(programs(&mut board), [3, 4, 8, 15]);
+        let mut board = Banked::new(&cartridge(16, 16), X1017::M82).unwrap();
+        write(&mut board, &[(0x7efa, 0x0c), (0x7efb, 0x10), (0x7efc, 0x20)]);
+        assert_eq!(programs(&mut board), [3, 4, 8, 15]);
+    }
+
+    #[test]
+    fn x1017_can_swap_the_halves_of_its_patterns() {
+        let mut board = Banked::new(&cartridge(16, 16), X1017::M552).unwrap();
+        assert_eq!(patterns(&mut board), [0, 1, 2, 3, 4, 5, 6, 7]);
+        write(&mut board, &[(0x7ef1, 0x0b), (0x7ef5, 9)]);
+        assert_eq!(patterns(&mut board), [0, 1, 10, 11, 4, 5, 6, 9]);
+        assert_eq!(board.memory.name_banks, HORIZONTAL);
+        write(&mut board, &[(0x7ef6, 3)]);
+        assert_eq!(patterns(&mut board), [4, 5, 6, 9, 0, 1, 10, 11]);
+        assert_eq!(board.memory.name_banks, VERTICAL);
+    }
+
+    #[test]
+    fn vrc7_has_its_second_registers_behind_either_of_two_address_lines() {
+        for line in [8, 0x10] {
+            let mut board = Banked::new(&cartridge(16, 16), Vrc7::NEW).unwrap();
+            assert_eq!(programs(&mut board), [0, 0, 0, 15]);
+            write(&mut board, &[(0x8000, 1), (0x8000 | line, 2), (0x9000, 3), (0xd000 | line, 9)]);
+            write(&mut board, &[(0x9030, 7), (0x9010, 7), (0xe000, 3)]);
+            assert_eq!((programs(&mut board), board.pattern(0x1c00)), ([1, 2, 3, 15], 9));
+            assert_eq!(board.memory.name_banks, [1; 4]);
         }
     }
 }

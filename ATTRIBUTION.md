@@ -40,7 +40,11 @@ its problems here, and not to them.
     `NstBoardTaitoTc0190fmcPal16r4`, `NstBoardTaitoX1005`,
     `NstBoardKonamiVrc2`, `NstBoardKonamiVrc3`, `NstBoardKonamiVrc4`,
     `NstBoardIremH3001`, `NstBoardSunsoft3`, `NstBoardSunsoft4`,
-    `NstBoardSunsoftDcs`, `NstBoardNamcot175` and `NstBoardNamcot340` in `source/core/board`, and
+    `NstBoardSunsoftDcs`, `NstBoardNamcot175`, `NstBoardNamcot340`,
+    `NstBoardBandaiLz93d50`, `NstBoardBandaiLz93d50ex`, `NstBoardBandai24c0x`,
+    `NstBoardBandaiDatach`, `NstBoardBandaiOekaKids`,
+    `NstBoardBandaiKaraokeStudio`, `NstBoardKonamiVrc6`, `NstBoardKonamiVrc7`
+    (without its sound) and `NstBoardTaitoX1017` in `source/core/board`, and
     `source/core/NstTimer.hpp`;
   - the colours (`crates/nesemu-core/src/palette.rs`), from
     `source/core/NstVideoRenderer.cpp`;
@@ -51,6 +55,12 @@ its problems here, and not to them.
     `source/core/NstMachine.cpp` and `source/core/board/NstBoard.cpp`.
 
 Its license is in `licenses/nestopia-COPYING`.
+
+## Hardware documentation
+
+Where boards differ from the base, they rest on facts from the
+[NESdev Wiki](https://www.nesdev.org/wiki/). `docs/status.md` links to each page.
+No code or text is from it.
 
 ## In the app
 

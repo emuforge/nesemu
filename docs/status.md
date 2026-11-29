@@ -2,11 +2,11 @@
 
 What works today, and what does not. `ROADMAP.md` says what comes next.
 
-It runs NTSC and PAL games with mappers 0, 1, 2, 3, 4, 5, 7, 9, 10, 13, 18, 19,
-21, 22, 23, 25, 32, 33, 34 (BNROM only), 37, 47, 48, 65, 66, 67, 68, 69, 70, 72,
-73, 75, 76, 77, 78, 80, 86, 87, 88, 89, 92, 93, 94, 95, 97, 118, 119, 140, 152,
-154, 180, 184, 185 (when the header has its submapper), 206, 207 and 210, with
-sound, as a library and in a
+It runs NTSC and PAL games with mappers 0, 1, 2, 3, 4, 5, 7, 9, 10, 13, 16, 18,
+19, 21, 22, 23, 24, 25, 26, 32, 33, 34 (BNROM only), 37, 47, 48, 65, 66, 67, 68, 69, 70, 72,
+73, 75, 76, 77, 78, 80, 82, 85, 86, 87, 88, 89, 92, 93, 94, 95, 96, 97, 118, 119,
+140, 152, 153, 154, 155, 157, 159, 180, 184, 185 (when the header has its
+submapper), 188, 206, 207, 210 and 552, with sound, as a library and in a
 standalone app. The base and its license are in `ATTRIBUTION.md`.
 
 - **Accuracy:** all 147 tests of AccuracyCoin (commit `fa5e1346`) pass, as they
@@ -21,8 +21,9 @@ standalone app. The base and its license are in `ATTRIBUTION.md`.
 - **Picture:** the exact version, one dot at a time, with its registers. There is
   no fast version. The colours are those of the base's standard
   decoder.
-- **Sound:** all five channels, at 48 kHz, and Namco 163's own. Its volume beside
-  them is that of the base's core. No other cartridge's sound chip.
+- **Sound:** all five channels, at 48 kHz, and the sound of Namco 163 and VRC6.
+  Their volumes beside them are those of the base's core. No other cartridge's
+  sound chip: VRC7's, MMC5's and 5B's are silent.
 - **Cartridges:** NROM (with memory on the cartridge when the header lists it), MMC1, MMC2, MMC5 (without its sound, which a console for
   the US does not play), UxROM, CNROM, CPROM, AxROM, BNROM, GxROM,
   DxROM, SS88006 (without its speech), Namco 163 and FME-7 (without a 5B's sound), and MMC3 with its variants MC-ACC, MMC6, TxSROM, TQROM and QJ. MMC6 is
@@ -39,11 +40,38 @@ standalone app. The base and its license are in `ATTRIBUTION.md`.
   Sunsoft-1 and Sunsoft-2, UN1ROM, UNROM M5, CNROM with protection, and others
   made of common chips. These start with the name tables that the base starts
   them with, whatever the header says. The Jaleco boards that speak are silent.
-- **Where it differs from the base:** mapper 207's two large pattern banks each
-  choose the name tables of their own half of the screen, as in
-  [its documentation](https://www.nesdev.org/wiki/INES_Mapper_207). Protected CNROMs
-  (mapper 185) use the header's submapper, as in
-  [theirs](https://www.nesdev.org/wiki/INES_Mapper_185), so four more of them start.
+- **Bandai's, and others with more than banks:** FCG-1, FCG-2 and LZ93D50 with
+  their serial memories, Datach without its barcode reader, *Famicom Jump II*'s
+  board, Oeka Kids without its tablet, Karaoke Studio without its microphone,
+  VRC6, VRC7 without its sound, MMC1A and X1-017 without its counter, which no
+  game uses. Datach's own memory is saved with each game, and games do not
+  share it as they do on the console.
+- **Where it differs from the base,** as the hardware's documentation says:
+  - FCG-1 and FCG-2 have their registers only at `$6000-$7FFF`, write their
+    counter itself and have no serial memory. LZ93D50 has its registers only from
+    `$8000` on. [(16)](https://www.nesdev.org/wiki/INES_Mapper_016)
+  - Both serial memories take the highest bit first, and can read and write
+    several bytes in a row. [(159)](https://www.nesdev.org/wiki/INES_Mapper_159)
+  - *Famicom Jump II*'s memory is there when a register turns it on.
+    [(153)](https://www.nesdev.org/wiki/INES_Mapper_153)
+  - Oeka Kids has two name tables side by side.
+    [(96)](https://www.nesdev.org/wiki/INES_Mapper_096) Karaoke Studio has a bit
+    for its name tables and bus conflicts. With nothing plugged in, it reads what
+    is on the bus. [(188)](https://www.nesdev.org/wiki/INES_Mapper_188)
+  - MMC1A can have its fixed bank from either half.
+    [(155)](https://www.nesdev.org/wiki/MMC1)
+  - X1-017's memory needs its three keys, and mapper 552 is there.
+    [(82 and 552)](https://www.nesdev.org/wiki/Taito_X1-017) *Kyuukyoku Harikiri
+    Koushien* shows only a message until it is turned off and on, as it makes its
+    save then.
+  - Mapper 207's two large pattern banks each choose the name tables of their own
+    half of the screen. [(207)](https://www.nesdev.org/wiki/INES_Mapper_207)
+  - Protected CNROMs use the header's submapper, so four more of them start.
+    [(185)](https://www.nesdev.org/wiki/INES_Mapper_185)
+
+  The games that have these boards were compared with the base too. Only the
+  Oeka Kids and Karaoke Studio games differ in memory: their devices are not here.
+  That may not be the only reason. Mapper 552's games do not start on the base.
 - **Controllers:** two or four standard ones, a light gun, a Power Pad or a
   paddle: what an NES 2.0 header says, or what the menu says. The mouse is the
   light gun and the paddle, and the keyboard has the Power Pad. There is no Power

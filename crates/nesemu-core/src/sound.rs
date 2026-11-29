@@ -19,7 +19,7 @@ pub struct Timing {
     /// How many units a sample takes.
     pub sample: i64,
     /// How many units a cycle takes.
-    cycle: i64,
+    pub cycle: i64,
     /// How many cycles each of the noise's steps takes.
     noise: [i64; 16],
 }
