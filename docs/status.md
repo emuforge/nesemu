@@ -21,8 +21,10 @@ in a standalone app. The base and its license are in `ATTRIBUTION.md`.
   the only one with MMC3's revision A, as a header does not name it. Only
   BNROM, CPROM and GxROM have bus conflicts. The board is the one that the header names, even when the
   header is wrong.
-- **Controllers:** two standard ones. There is no light gun, Power Pad or
-  adapter for four players, so games that need one cannot be played.
+- **Controllers:** two or four standard ones, a light gun, a Power Pad or a
+  paddle: what an NES 2.0 header says, or what the menu says. The mouse is the
+  light gun and the paddle, and the keyboard has the Power Pad. There is no Power
+  Glove or Miracle Piano, so their games have two standard controllers.
 - **The app:** a `.nes` file or a `.zip` with one. The window, sound, files, log,
   savestate slots and
   [basics](https://github.com/emuforge/harness/blob/main/guides/frontends.md#the-basics)

@@ -23,10 +23,15 @@ An option's value can also be written as --name=value.
 
 Keys: arrows or W A S D, X (A), Z (B), Enter (start), Backspace (select)
 Gamepad: D-pad or left stick, right button (A), bottom button (B), start, select
-The menu changes them, and has all the settings.
+The menu changes them, and has all the settings. Up to four gamepads can be used.
+What is plugged in is what the game's header says, or what the menu says:
+  Light gun           the mouse: left button, or right to shoot beside the screen
+  Paddle              the mouse, and its left button
+  Power Pad           7 8 9 0, U I O P and J K L ; are its three rows
   F1, Escape, guide   the menu           F2, F4   save and load a state
   Tab (hold)          fast forward       F6, F7   choose the state's slot
   F11, Alt+Enter, double click: fullscreen         F12: screenshot
+  (no double click in games that use the mouse)
 States and the game's own saves are kept. Before a state with another save is
 loaded, the save is copied beside itself (saves/*.before-state-*.sav).
 ";

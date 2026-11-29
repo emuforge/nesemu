@@ -25,6 +25,7 @@ use forge_menu::{Menu, Navigator, Outcome, Press};
 use gilrs::{Button, EventType, GamepadId, Gilrs};
 use nesemu_core::board::Cartridge;
 use nesemu_core::console::{self, Nes};
+use nesemu_core::input::{Controllers, Input};
 use nesemu_core::ppu::{HEIGHT, WIDTH};
 use nesemu_core::sound;
 use winit::application::ApplicationHandler;
@@ -35,7 +36,7 @@ use winit::window::WindowId;
 
 use args::{Command, Options};
 use controls::Controls;
-use settings::{FULLSCREEN, QUIT, RESET, SHAPE, SHOW_FPS, Settings, VOLUME, VSYNC};
+use settings::{CONTROLLERS, FULLSCREEN, QUIT, RESET, SHAPE, SHOW_FPS, Settings, VOLUME, VSYNC};
 
 /// 39375000 / 655171 frames a second.
 const FRAME: Duration = Duration::from_nanos(16_639_266);
@@ -45,6 +46,39 @@ const NO_GAMEPAD: Duration = Duration::from_millis(100);
 const KEEP_EVERY: u64 = 120;
 /// How many frames are run for each one shown, when they go fast.
 const FAST: u32 = 4;
+
+/// What the mouse does when it is a light gun or a paddle.
+#[derive(Default)]
+struct Mouse {
+    /// Where it is in the window, if it is there.
+    at: Option<(f64, f64)>,
+    /// Whether the left and the right button are held.
+    held: [bool; 2],
+    /// Whether they were pressed since the last frame, however short that was.
+    pressed: [bool; 2],
+}
+
+impl Mouse {
+    fn button(&mut self, button: usize, pressed: bool) {
+        self.held[button] = pressed;
+        self.pressed[button] |= pressed;
+    }
+
+    /// Adds what it does to the players' input, when it is at this dot of the picture.
+    fn add_to(&mut self, input: &mut Input, dot: Option<(i32, i32)>) {
+        let pressed = std::mem::take(&mut self.pressed);
+        let [left, right] = [0, 1].map(|i| pressed[i] || self.held[i]);
+        input.trigger = left || right;
+        input.aim = dot
+            .filter(|_| !right)
+            .and_then(|(x, y)| Some((x.try_into().ok()?, y.try_into().ok()?)))
+            .filter(|&(_, y): &(u8, u8)| usize::from(y) < HEIGHT);
+        // The whole picture is the whole way of the paddle.
+        let across = dot.map_or(WIDTH as i32 / 2, |(x, _)| x.clamp(0, WIDTH as i32 - 1));
+        input.paddle = (32 + across * 144 / (WIDTH as i32 - 1)) as u8;
+        input.paddle_button = left;
+    }
+}
 struct App {
     options: Options,
     /// The game's name.
@@ -67,14 +101,17 @@ struct App {
     /// What gamepads held for the menu, when it was last looked at.
     nav: u8,
     clicks: Clicks,
+    mouse: Mouse,
+    /// What the game is made for.
+    made_for: Controllers,
     keys: Vec<KeyCode>,
     modifiers: ModifiersState,
     gamepads: Option<Gilrs>,
     /// Which gamepad each player has.
-    players: [Option<GamepadId>; 2],
+    players: [Option<GamepadId>; 4],
     /// The buttons that the game does not see until they are let go, as they were the menu's.
     /// They are taken when the next frame begins.
-    hidden: [u8; 2],
+    hidden: [u8; 4],
     hide: bool,
     audio: Option<Audio>,
     video: Option<Video>,
@@ -93,9 +130,9 @@ struct App {
 
 impl App {
     /// What each player holds.
-    fn buttons(&self) -> [u8; 2] {
+    fn buttons(&self) -> [u8; 4] {
         let keys = self.keys.iter().fold(0, |all, &key| all | self.controls.key(key));
-        let mut buttons = [keys, 0];
+        let mut buttons = [keys, 0, 0, 0];
         if let Some(gamepads) = &self.gamepads {
             for (buttons, id) in buttons.iter_mut().zip(self.players) {
                 if let Some(pad) = id.and_then(|id| gamepads.connected_gamepad(id)) {
@@ -111,13 +148,18 @@ impl App {
         if std::mem::take(&mut self.hide) {
             self.hidden = held;
         }
-        let mut seen = [0; 2];
-        for i in 0..2 {
+        let mut seen = [0; 4];
+        for i in 0..4 {
             self.hidden[i] &= held[i];
             seen[i] = held[i] & !self.hidden[i];
         }
+        let mut input = Input { pads: seen, ..Input::default() };
+        let mat = controls::MAT.iter().enumerate().filter(|(_, key)| self.keys.contains(key));
+        input.mat = mat.fold(0, |all, (i, _)| all | 1 << i);
+        let dot = self.mouse.at.zip(self.video.as_ref()).map(|(at, video)| video.dot_at(at));
+        self.mouse.add_to(&mut input, dot);
         for _ in 0..if self.fast { FAST } else { 1 } {
-            self.nes.run_frame(seen.into());
+            self.nes.run_frame(input);
         }
         self.frames += 1;
         if let Some(audio) = &mut self.audio {
@@ -266,6 +308,7 @@ impl App {
     /// The menu has closed, and the game goes on.
     fn resume(&mut self) {
         self.hide = true;
+        self.mouse = Mouse { at: self.mouse.at, ..Mouse::default() };
         self.next = Instant::now();
         self.rate.restart(self.next);
         if let Some(audio) = &self.audio {
@@ -331,8 +374,18 @@ impl App {
             }
             (VSYNC, Some(video), _) => video.set_vsync(value != 0),
             (VOLUME, _, Some(audio)) => audio.set_volume(value as u8),
+            (CONTROLLERS, ..) => self.plug_in(),
             _ => {}
         }
+    }
+
+    fn plug_in(&mut self) {
+        self.nes.plug_in(self.settings.controllers(self.made_for));
+    }
+
+    /// Whether the game uses the mouse. Then there is no double click, in the menu either.
+    fn uses_mouse(&self) -> bool {
+        matches!(self.nes.controllers(), Controllers::LightGun | Controllers::Paddle)
     }
 
     /// Turns the console off and on. What the battery keeps stays.
@@ -343,6 +396,7 @@ impl App {
                     nes.load_battery(kept);
                 }
                 self.nes = nes;
+                self.plug_in();
             }
             Err(e) => self.say(e.to_string()),
         }
@@ -524,20 +578,29 @@ impl ApplicationHandler for App {
             WindowEvent::RedrawRequested => self.redraw(),
             WindowEvent::CursorMoved { position, .. } => {
                 self.clicks.moved(position.x, position.y);
+                self.mouse.at = Some((position.x, position.y));
             }
-            WindowEvent::MouseInput {
-                state: ElementState::Pressed,
-                button: MouseButton::Left,
-                ..
-            } => {
-                if self.clicks.pressed(Instant::now()) {
-                    self.act(Action::Fullscreen);
+            WindowEvent::CursorLeft { .. } => self.mouse.at = None,
+            WindowEvent::MouseInput { state, button, .. } => {
+                let pressed = state == ElementState::Pressed;
+                match button {
+                    // Two quick shots are not a double click.
+                    MouseButton::Left if pressed && !self.uses_mouse() => {
+                        if self.clicks.pressed(Instant::now()) {
+                            self.act(Action::Fullscreen);
+                        }
+                    }
+                    // A press in the menu is forgotten when it closes.
+                    MouseButton::Left => self.mouse.button(0, pressed),
+                    MouseButton::Right => self.mouse.button(1, pressed),
+                    _ => {}
                 }
             }
             WindowEvent::ModifiersChanged(new) => self.modifiers = new.state(),
             // Keys that are let go in another window are never heard of here.
             WindowEvent::Focused(false) => {
                 self.keys.clear();
+                self.mouse.held = [false; 2];
                 self.fast = false;
             }
             WindowEvent::KeyboardInput { event, .. } => {
@@ -582,6 +645,7 @@ fn start(options: Options) -> Result<bool, String> {
     let data_dir = data_dir.ok_or("there is no home folder: use --data-dir")?;
     let game = files::read_game(&options.game, &["nes"])?;
     let mut nes = console::load(&game, 0).map_err(|e| e.to_string())?;
+    let made_for = nes.controllers();
     let id = files::game_id(game.get(16..).unwrap_or_default());
     let save = data_dir.join("saves").join(format!("{id}.sav"));
     let battery = match nes.battery().map(<[u8]>::to_vec) {
@@ -643,11 +707,13 @@ fn start(options: Options) -> Result<bool, String> {
         navigated: now,
         nav: 0,
         clicks: Clicks::default(),
+        mouse: Mouse::default(),
+        made_for,
         keys: Vec::new(),
         modifiers: ModifiersState::empty(),
         gamepads,
-        players: [None; 2],
-        hidden: [0; 2],
+        players: [None; 4],
+        hidden: [0; 4],
         hide: false,
         audio,
         video: None,
@@ -674,6 +740,7 @@ fn start(options: Options) -> Result<bool, String> {
             }
         }
     }
+    app.plug_in();
     let began = Instant::now();
     let result = events.run_app(&mut app);
     app.keep_battery();
@@ -719,5 +786,45 @@ fn main() -> ExitCode {
             eprintln!("nesemu: {e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn input(mouse: &mut Mouse, dot: Option<(i32, i32)>) -> Input {
+        let mut input = Input::default();
+        mouse.add_to(&mut input, dot);
+        input
+    }
+
+    #[test]
+    fn a_click_between_two_frames_is_a_shot_in_one_of_them() {
+        let mut mouse = Mouse::default();
+        mouse.button(0, true);
+        mouse.button(0, false);
+        let shots = [(); 2].map(|()| input(&mut mouse, Some((10, 20))));
+        assert_eq!(shots.map(|shot| shot.trigger), [true, false]);
+        assert_eq!(shots.map(|shot| shot.aim), [Some((10, 20)); 2]);
+    }
+
+    #[test]
+    fn the_gun_points_at_nothing_beside_the_picture_or_with_the_right_button() {
+        let mut mouse = Mouse::default();
+        for dot in [None, Some((-1, 5)), Some((256, 5)), Some((5, -1)), Some((5, 240))] {
+            assert_eq!(input(&mut mouse, dot).aim, None, "{dot:?}");
+        }
+        mouse.button(1, true);
+        let shot = input(&mut mouse, Some((10, 20)));
+        assert_eq!((shot.trigger, shot.aim, shot.paddle_button), (true, None, false));
+    }
+
+    #[test]
+    fn the_paddle_goes_all_the_way_across_the_picture_and_no_further() {
+        let mut mouse = Mouse::default();
+        let at = |mouse: &mut Mouse, x| input(mouse, Some((x, 100))).paddle;
+        let places = [-50, 0, 255, 400].map(|x| at(&mut mouse, x));
+        assert_eq!(places, [32, 32, 176, 176]);
     }
 }

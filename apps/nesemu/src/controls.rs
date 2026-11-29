@@ -43,6 +43,22 @@ const KEYS: &[(&str, KeyCode)] = &keys!(
     NumpadEnter NumpadAdd NumpadDecimal
 );
 
+/// The Power Pad's buttons 1 to 12, by where the keys are: three rows of four, as on the mat.
+pub const MAT: [KeyCode; 12] = [
+    KeyCode::Digit7,
+    KeyCode::Digit8,
+    KeyCode::Digit9,
+    KeyCode::Digit0,
+    KeyCode::KeyU,
+    KeyCode::KeyI,
+    KeyCode::KeyO,
+    KeyCode::KeyP,
+    KeyCode::KeyJ,
+    KeyCode::KeyK,
+    KeyCode::KeyL,
+    KeyCode::Semicolon,
+];
+
 /// How far a stick has to be moved to count as a direction.
 const STICK: f32 = 0.5;
 
@@ -239,6 +255,12 @@ mod tests {
         assert_eq!(controls.key(KeyCode::KeyX), 1);
         assert_eq!(controls.held(|b| b == Button::South, (0.0, 0.0)), 2);
         assert_eq!(controls.held(|_| false, (1.0, -1.0)), 0xa0, "down and right");
+    }
+
+    #[test]
+    fn the_power_pad_has_no_key_of_a_controller_by_default() {
+        let controls = Controls::read("").unwrap();
+        assert!(MAT.iter().all(|&key| controls.key(key) == 0));
     }
 
     #[test]
