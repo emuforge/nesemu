@@ -517,6 +517,7 @@ checksum = "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
 [[package]]
 name = "forge-app"
 version = "0.1.0"
+source = "git+https://github.com/emuforge/forge?rev=547759b36f2b0df034151d801f376788922c9ef9#547759b36f2b0df034151d801f376788922c9ef9"
 dependencies = [
  "cpal",
  "forge-menu",
@@ -535,10 +536,12 @@ dependencies = [
 [[package]]
 name = "forge-menu"
 version = "0.1.0"
+source = "git+https://github.com/emuforge/forge?rev=547759b36f2b0df034151d801f376788922c9ef9#547759b36f2b0df034151d801f376788922c9ef9"
 
 [[package]]
 name = "forge-state"
 version = "0.1.0"
+source = "git+https://github.com/emuforge/forge?rev=547759b36f2b0df034151d801f376788922c9ef9#547759b36f2b0df034151d801f376788922c9ef9"
 
 [[package]]
 name = "futures"

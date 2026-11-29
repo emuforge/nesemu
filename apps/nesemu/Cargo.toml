@@ -14,8 +14,8 @@ workspace = true
 
 [dependencies]
 nesemu-core = { path = "../../crates/nesemu-core" }
-forge-app = { path = "../../../forge/crates/forge-app" }
-forge-menu = { path = "../../../forge/crates/forge-menu" }
+forge-app = { git = "https://github.com/emuforge/forge", rev = "547759b36f2b0df034151d801f376788922c9ef9" }
+forge-menu = { git = "https://github.com/emuforge/forge", rev = "547759b36f2b0df034151d801f376788922c9ef9" }
 winit = "0.30.13"
 gilrs = "0.11.2"
 log = "0.4.29"

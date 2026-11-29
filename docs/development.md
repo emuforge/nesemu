@@ -8,9 +8,9 @@ cargo test --workspace
 tools/check.sh          # everything CI runs; before every push
 ```
 
-The menu and most of the app are forge's. Until forge's commit with them is on
-GitHub, `forge-menu`, `forge-app` and `forge-state` are used by their path: forge has to be beside this repository, as `./harness sync`
-puts it. Before nesemu is pushed, that becomes forge's `rev`.
+The menu, savestates and most of the app are forge's, at the commit that the
+`Cargo.toml` files name (`rev`). To change forge and nesemu together, use forge by
+its path while you work, and push forge first.
 
 On Linux, the app needs the development files of ALSA and udev (`libasound2-dev`
 and `libudev-dev` on Debian).
@@ -30,7 +30,7 @@ data folder of their own.
 ## A release build
 
 ```
-../forge/release/build-linux.sh .          # the container's build, as CI makes it
+../forge/release/build-linux.sh .          # as CI does; forge is beside this repository
 ../forge/release/check-linux.sh nesemu target/release-linux/dist LABEL
 ```
 
