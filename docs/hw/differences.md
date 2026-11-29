@@ -18,6 +18,8 @@ does that, with a test.
 | CNROM with protection (185) | uses the submapper, so four more games start | [185](https://www.nesdev.org/wiki/INES_Mapper_185) |
 | X1-005 (207) | each of the two large pattern banks chooses the name tables of one half of the screen | [207](https://www.nesdev.org/wiki/INES_Mapper_207) |
 | X1-017 (552) | is there, and its memory needs its three keys. Mapper 82 is the same chip, with other bits for a bank | [X1-017](https://www.nesdev.org/wiki/Taito_X1-017) |
+| MMC5's sound (5) | steps its lengths with each step of the envelopes, which is twice as often, plays the shortest waves, and keeps its level when 0 is written. The page says of the first that it "might be" so | [MMC5's sound](https://www.nesdev.org/wiki/MMC5_audio) |
+| 5B's sound (69) | ignores writes after a register's number with any high bit. A period of 0 is 1 for the envelope too, and there is a new bit of noise every 32 cycles for each step of its period, not 16 | [5B's sound](https://www.nesdev.org/wiki/Sunsoft_5B_audio) |
 | QTa (547) | is there | [547](https://www.nesdev.org/wiki/NES_2.0_Mapper_547), but for what is below |
 
 Every game of these boards that runs on both was compared. The *Oeka Kids* and
@@ -44,5 +46,6 @@ takes `$21` from the row and the column of the code. **nesemu takes `$20`:**
 | Why memory differs in the *Oeka Kids* games | their tablet is the likely cause. All 60 pictures of each agree |
 | Why memory differs in the *Karaoke Studio* games | the first bytes that differ have the bits that are left on the bus. That may not be the only cause |
 | How long a new VRC6 channel's step is | what the base does: 1 |
+| How often MMC5 steps its envelopes | as on the base, 240 times a second. Pictures of the chip look more like every 7,424 cycles, and nobody has measured it |
 | How the name tables start on a board that chooses them | side by side, as on the base when its list of games says nothing. For games that are not in its list, the base uses the header |
 | Whether PAL and Dendy make [two reads of `$2007` in a row](regions.md) one | what the base does: they do not |

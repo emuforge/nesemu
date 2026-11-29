@@ -7,6 +7,7 @@
 
 use super::{Mapper, Memory};
 use crate::cpu::{Clock, Wires};
+use crate::sound::Played;
 use forge_state::StateIo;
 
 /// A mapper of any type. It has what a mapper does, but for what is asked at each read or for each
@@ -24,6 +25,8 @@ trait Any: Send {
     fn end_frame(&mut self, frame: Clock);
     fn reset(&mut self);
     fn state(&mut self, io: &mut StateIo);
+    fn state_version(&self) -> u32;
+    fn added_state(&mut self, io: &mut StateIo, version: u32, played: Played);
 }
 
 impl<M: Mapper> Any for M {
@@ -62,6 +65,12 @@ impl<M: Mapper> Any for M {
     }
     fn state(&mut self, io: &mut StateIo) {
         Mapper::state(self, io);
+    }
+    fn state_version(&self) -> u32 {
+        Mapper::state_version(self)
+    }
+    fn added_state(&mut self, io: &mut StateIo, version: u32, played: Played) {
+        Mapper::added_state(self, io, version, played);
     }
 }
 
@@ -127,5 +136,11 @@ impl<const COUNTS: bool> Mapper for Shared<COUNTS> {
     }
     fn state(&mut self, io: &mut StateIo) {
         (*self.0).state(io);
+    }
+    fn state_version(&self) -> u32 {
+        (*self.0).state_version()
+    }
+    fn added_state(&mut self, io: &mut StateIo, version: u32, played: Played) {
+        (*self.0).added_state(io, version, played);
     }
 }

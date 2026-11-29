@@ -29,7 +29,7 @@ differently.
 | 2 | UxROM | bus conflicts with submapper 2 |
 | 3 | CNROM | bus conflicts with submapper 2 |
 | 4 | MMC3 (B) | counts lines. Submapper 1 is MMC6 with its 1 KiB of memory, and 3 is Acclaim's MC-ACC. Only MMC6 is revision A, which interrupts differently at 0: no header says which one a game has |
-| 5 | MMC5 | without its sound |
+| 5 | MMC5 | with its sound, but for taking the level from reads |
 | 7 | AxROM | one screen. Bus conflicts with submapper 2 |
 | 9 | MMC2 | some tiles change the banks when they are drawn |
 | 10 | MMC4 | as MMC2, with larger banks of program. Own name tables |
@@ -62,7 +62,7 @@ differently.
 | 66 | GxROM | bus conflicts |
 | 67 | Sunsoft-3 | counts cycles. Own name tables |
 | 68 | Sunsoft-4 | name tables can be in its patterns. Submapper 1 has a slot for a smaller cartridge, whose program is there for 1,784 reads after it was asked for. Own name tables |
-| 69 | Sunsoft FME-7 | counts cycles. Without 5B's sound |
+| 69 | Sunsoft FME-7 and 5B | counts cycles. 5B is FME-7 with sound, and no header says which one a game has |
 | 70 | made of common chips | bus conflicts. 152 is the same with one screen |
 | 72 | Jaleco JF-17, JF-26 and JF-28 | bus conflicts. Without speech |
 | 73 | Konami VRC3 | counts cycles |
@@ -72,7 +72,7 @@ differently.
 | 78 | Jaleco JF-16, or Irem's board of *Holy Diver* (submapper 3) | bus conflicts. They choose their name tables in different ways. Own name tables |
 | 80 | Taito X1-005 | 128 bytes of its own memory, behind a key. Own name tables |
 | 82 | Taito X1-017 | as 552, with the bits of a program bank in another order. No retail game in the list has it |
-| 85 | Konami VRC7 | VRC4's counter. **Without its sound.** Own name tables |
+| 85 | Konami VRC7 | VRC4's counter. **Without [its sound](apu.md#why-vrc7-is-silent).** Own name tables |
 | 86 | Jaleco JF-13 | without speech |
 | 87 | made of common chips | two bits choose the patterns, the other way around |
 | 88 | Namco 3433 and 3443 | as DxROM, with 128 KiB of patterns |

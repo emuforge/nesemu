@@ -31,7 +31,7 @@ its problems here, and not to them.
     `NstBoardAcclaimMcAcc`, `NstBoardTxRom`, `NstBoardGxRom`,
     `NstBoardNamcot34xx`, `NstBoardMmc2`, `NstBoardMmc5`, `NstBoardMmc6`, `NstBoardBxRom`,
     `NstBoardQj`, `NstBoardJalecoSs88006`, `NstBoardNamcot163`,
-    `NstBoardSunsoftFme7`, `NstBoardAxRom`, `NstBoardMmc4`, `NstBoardZz`,
+    `NstBoardSunsoftFme7`, `NstBoardSunsoft5b`, `NstBoardAxRom`, `NstBoardMmc4`, `NstBoardZz`,
     `NstBoardDiscrete`, `NstBoardIremG101`, `NstBoardIremHolyDiver`,
     `NstBoardIremKaiketsu`, `NstBoardIremLrog017`, `NstBoardJalecoJf11`,
     `NstBoardJalecoJf13`, `NstBoardJalecoJf16`, `NstBoardJalecoJf17`,
@@ -59,7 +59,7 @@ Its license is in `licenses/nestopia-COPYING`.
 ## Hardware documentation
 
 Where boards differ from the base, they rest on facts from the
-[NESdev Wiki](https://www.nesdev.org/wiki/). `docs/status.md` links to each page.
+[NESdev Wiki](https://www.nesdev.org/wiki/). `docs/hw/differences.md` links to them.
 No code or text is from it.
 
 ## In the app

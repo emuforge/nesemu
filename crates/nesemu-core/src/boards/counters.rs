@@ -4,8 +4,11 @@
 //! Ported from Nestopia's `NstBoardJalecoSs88006`, `NstBoardIremH3001`, `NstBoardSunsoft3`,
 //! `NstBoardSunsoftFme7` and `NstTimer.hpp` (`ATTRIBUTION.md`).
 
+use super::sunsoft5b::Sound;
 use super::{HORIZONTAL, Mapper, Memory, Names, VERTICAL};
 use crate::cpu::{Clock, IrqSource, Wires};
+use crate::region::Region;
+use crate::sound::Played;
 use forge_state::{StateIo, Stateful};
 
 /// How many cycles after the one that it is due to an interrupt is there.
@@ -57,8 +60,9 @@ pub fn names(data: u8, first: [Names; 2]) -> Names {
     }
 }
 
-/// FME-7, mapper 69, without the sound that a 5B has. Memory or program is at `$6000`.
-#[derive(Clone, Copy, Debug)]
+/// FME-7, mapper 69, and 5B, which is the same with sound. No header says which one a game has,
+/// and a game for FME-7 does not write where the sound is. Memory or program is at `$6000`.
+#[derive(Clone, Debug)]
 pub struct Fme7 {
     command: u8,
     /// The bank at `$6000`, and whether it is the program's.
@@ -67,18 +71,22 @@ pub struct Fme7 {
     count: u16,
     enabled: bool,
     cycles: Cycles,
+    sound: Sound,
 }
 
 impl Fme7 {
-    /// The chip when it is turned on.
-    pub const NEW: Self = Self {
-        command: 0,
-        low: 0,
-        low_is_program: false,
-        count: 0,
-        enabled: false,
-        cycles: Cycles::NEW,
-    };
+    /// The chip when it is turned on, in this kind of console.
+    pub fn new(region: Region) -> Self {
+        Self {
+            command: 0,
+            low: 0,
+            low_is_program: false,
+            count: 0,
+            enabled: false,
+            cycles: Cycles::NEW,
+            sound: Sound::new(region),
+        }
+    }
 
     /// Where in the memory, or in the program, an address from `$6000` on is.
     fn low_at(&self, memory: &[u8], address: u16) -> usize {
@@ -125,8 +133,13 @@ impl Mapper for Fme7 {
                     _ => self.count = self.count & 0x00ff | u16::from(data) << 8,
                 }
             }
+            0xc000..0xe000 => self.sound.select(data),
+            0xe000.. => self.sound.write(wires.now, data),
             _ => {}
         }
+    }
+    fn add_sound(&mut self, now: Clock, samples: &mut [i16]) {
+        self.sound.add_to(now, samples);
     }
     fn read(&mut self, memory: &mut Memory, _wires: &mut Wires, address: u16) -> Option<u8> {
         if address < 0x6000 {
@@ -154,6 +167,21 @@ impl Mapper for Fme7 {
     }
     fn end_frame(&mut self, frame: Clock) {
         self.cycles.end_frame(frame);
+        self.sound.end_frame(frame);
+    }
+    fn reset(&mut self) {
+        self.sound.restart(Played::default());
+    }
+    fn state_version(&self) -> u32 {
+        2
+    }
+    fn added_state(&mut self, io: &mut StateIo, version: u32, played: Played) {
+        if version >= 2 {
+            io.io(&mut self.sound);
+        } else {
+            // There was no sound.
+            self.sound.restart(played);
+        }
     }
     fn state(&mut self, io: &mut StateIo) {
         Stateful::state(self, io);
@@ -436,7 +464,8 @@ mod tests {
     #[test]
     fn fme7_interrupts_when_its_counter_gets_to_zero_and_only_if_it_may() {
         for (control, after) in [(0x81, Some(5)), (0x80, None), (0x01, None)] {
-            let (mut board, mut w) = (Banked::new(&cartridge(16, 16), Fme7::NEW).unwrap(), wires());
+            let (mut board, mut w) =
+                (Banked::new(&cartridge(16, 16), Fme7::new(Region::Ntsc)).unwrap(), wires());
             for (command, data) in [(14, 5), (15, 0), (13, control)] {
                 board.write(&mut w, 0x8000, command);
                 board.write(&mut w, 0xa000, data);
@@ -454,7 +483,8 @@ mod tests {
 
     #[test]
     fn fme7_has_memory_or_a_bank_of_the_program_at_6000() {
-        let (mut board, mut w) = (Banked::new(&cartridge(16, 16), Fme7::NEW).unwrap(), wires());
+        let (mut board, mut w) =
+            (Banked::new(&cartridge(16, 16), Fme7::new(Region::Ntsc)).unwrap(), wires());
         board.write(&mut w, 0x8000, 8);
         board.write(&mut w, 0xa000, 0xc0);
         board.write(&mut w, 0x6001, 0x77);

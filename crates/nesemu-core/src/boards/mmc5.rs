@@ -6,9 +6,11 @@
 //! Ported from Nestopia's `NstBoardMmc5` (`ATTRIBUTION.md`).
 
 use super::Memory;
+use super::mmc5_sound::Sound;
 use crate::board::{Board, Cartridge, LoadError};
 use crate::cpu::{Clock, IrqSource, NEVER, Wires};
 use crate::ppu::{LINE, View};
+use crate::sound::Played;
 use forge_state::{StateIo, Stateful};
 
 /// Interrupts may be asked for.
@@ -162,6 +164,7 @@ pub struct Mmc5 {
     sources: [Source; 4],
     /// What the PPU was like when it was last looked at.
     view: View,
+    sound: Sound,
     /// How long a dot is, and when vertical blanking ends. They are the console's.
     dot: Clock,
     vblank_end: Clock,
@@ -176,6 +179,7 @@ impl Mmc5 {
             r: Registers::new(),
             sources: [Source::Program; 4],
             view: View::default(),
+            sound: Sound::new(cartridge.region),
             dot: cartridge.region.dot(),
             vblank_end: cartridge.region.vblank_end(),
         };
@@ -400,8 +404,7 @@ impl Board for Mmc5 {
     fn read(&mut self, wires: &mut Wires, address: u16) -> Option<u8> {
         let product = u16::from(self.r.factors[0]) * u16::from(self.r.factors[1]);
         Some(match address {
-            // No channel plays.
-            0x5015 => 0,
+            0x5015 => self.sound.status(wires.now),
             0x5204 => {
                 let status = self.r.irq & (IN_FRAME | HIT);
                 self.r.irq &= !HIT;
@@ -423,7 +426,9 @@ impl Board for Mmc5 {
         self.changes(address, data).then_some(0)
     }
     fn write(&mut self, wires: &mut Wires, address: u16, data: u8) {
-        if address < 0x6000 {
+        if address < 0x5100 {
+            self.sound.write(wires.now, address, data);
+        } else if address < 0x6000 {
             self.write_register(wires, address, data);
         } else if self.r.unlocked == [true; 2]
             && let Some(at) = self.work_at(address)
@@ -570,12 +575,17 @@ impl Board for Mmc5 {
         };
         if self.r.last_is_b || self.view.tall { self.show_b() } else { self.show_a() }
     }
-    fn end_frame(&mut self, _frame: Clock) {
+    fn add_sound(&mut self, now: Clock, samples: &mut [i16]) {
+        self.sound.add_to(now, samples);
+    }
+    fn end_frame(&mut self, frame: Clock) {
         self.r.next = 0;
         self.r.phase = BLANK;
+        self.sound.end_frame(frame);
     }
     fn reset(&mut self) {
         self.r = Registers::new();
+        self.sound.restart(Played::default());
         self.update_programs();
         self.show_a();
     }
@@ -599,6 +609,17 @@ impl Board for Mmc5 {
             return io.fail("MMC5 has a register that it cannot have");
         }
         self.update_programs();
+    }
+    fn state_version(&self) -> u32 {
+        2
+    }
+    fn added_state(&mut self, io: &mut StateIo, version: u32, played: Played) {
+        if version >= 2 {
+            io.io(&mut self.sound);
+        } else {
+            // There was no sound.
+            self.sound.restart(played);
+        }
     }
     fn battery(&self) -> Option<&[u8]> {
         (self.memory.battery && !self.memory.work.is_empty()).then_some(&self.memory.work)

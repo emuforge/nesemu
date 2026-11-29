@@ -8,6 +8,7 @@
 
 use crate::board::{Board, Cartridge, LoadError, NAMES_AT_POWER_ON};
 use crate::cpu::{Clock, IrqSource, Wires};
+use crate::sound::Played;
 use forge_state::{StateIo, Stateful};
 
 pub mod any;
@@ -17,8 +18,10 @@ pub mod counters;
 pub mod konami;
 pub mod latches;
 pub mod mmc5;
+pub mod mmc5_sound;
 pub mod n163;
 pub mod shared;
+pub mod sunsoft5b;
 pub mod vrc5;
 pub mod vrc6;
 
@@ -277,6 +280,12 @@ pub trait Mapper: Clone + Send + 'static {
     fn reset(&mut self) {}
     /// Saves or loads the mapper's own registers.
     fn state(&mut self, _io: &mut StateIo) {}
+    /// See [`Board::state_version`].
+    fn state_version(&self) -> u32 {
+        1
+    }
+    /// See [`Board::added_state`].
+    fn added_state(&mut self, _io: &mut StateIo, _version: u32, _played: Played) {}
 }
 
 /// A board whose banks a mapper chooses.
@@ -367,6 +376,12 @@ impl<M: Mapper> Board for Banked<M> {
     fn state(&mut self, io: &mut StateIo) {
         self.memory.state(io);
         self.mapper.state(io);
+    }
+    fn state_version(&self) -> u32 {
+        self.mapper.state_version()
+    }
+    fn added_state(&mut self, io: &mut StateIo, version: u32, played: Played) {
+        self.mapper.added_state(io, version, played);
     }
     fn battery(&self) -> Option<&[u8]> {
         (self.memory.battery && !self.memory.work.is_empty()).then_some(&self.memory.work)
@@ -1188,7 +1203,10 @@ mod tests {
                 assert_eq!(names(chip, side_by_side, true), [0, 1, 2, 3], "{:?}", chip.kind);
             }
             assert_eq!(names(Mmc2::NEW, side_by_side, false), VERTICAL);
-            assert_eq!(names(counters::Fme7::NEW, side_by_side, false), VERTICAL);
+            assert_eq!(
+                names(counters::Fme7::new(crate::region::Region::Ntsc), side_by_side, false),
+                VERTICAL
+            );
             assert_eq!(names(counters::H3001::NEW, side_by_side, false), VERTICAL);
             // A board whose name tables are wired has what its header says.
             let wired = if side_by_side { VERTICAL } else { HORIZONTAL };

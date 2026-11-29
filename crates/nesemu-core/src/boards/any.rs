@@ -5,6 +5,7 @@
 use crate::board::Board;
 use crate::cpu::{Clock, Wires};
 use crate::ppu::View;
+use crate::sound::Played;
 use forge_state::StateIo;
 
 /// What a board does, as one that a pointer can have. Its methods are all of [`Board`]'s.
@@ -29,6 +30,8 @@ trait Object: Send {
     fn end_frame(&mut self, frame: Clock);
     fn reset(&mut self);
     fn state(&mut self, io: &mut StateIo);
+    fn state_version(&self) -> u32;
+    fn added_state(&mut self, io: &mut StateIo, version: u32, played: Played);
     fn battery(&self) -> Option<&[u8]>;
     fn battery_mut(&mut self) -> Option<&mut [u8]>;
 }
@@ -93,6 +96,12 @@ impl<B: Board> Object for B {
     }
     fn state(&mut self, io: &mut StateIo) {
         Board::state(self, io);
+    }
+    fn state_version(&self) -> u32 {
+        Board::state_version(self)
+    }
+    fn added_state(&mut self, io: &mut StateIo, version: u32, played: Played) {
+        Board::added_state(self, io, version, played);
     }
     fn battery(&self) -> Option<&[u8]> {
         Board::battery(self)
@@ -190,6 +199,12 @@ impl<const WATCHES: bool, const COUNTS: bool, const SEES_PPU: bool> Board
     }
     fn state(&mut self, io: &mut StateIo) {
         (*self.0).state(io);
+    }
+    fn state_version(&self) -> u32 {
+        (*self.0).state_version()
+    }
+    fn added_state(&mut self, io: &mut StateIo, version: u32, played: Played) {
+        (*self.0).added_state(io, version, played);
     }
     fn battery(&self) -> Option<&[u8]> {
         (*self.0).battery()

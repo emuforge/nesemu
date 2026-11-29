@@ -15,7 +15,7 @@ and what is loaded cannot drift apart.
 | `PPU ` | the picture's registers and memories |
 | `APU ` | the sound unit, and what is being heard |
 | `MACH` | DMA, the PPU's own bus and the controllers. Version 2 added the third and the fourth controller, and version 1 is still read |
-| `CART` | the board, with its banks, counters and memories |
+| `CART` | the board, with its banks, counters and memories. **Its version is the board's own** (`Board::state_version`). MMC5's and FME-7's version 2 added their sound, and version 1 is still read, with silence |
 
 In the app, a file also names the emulator and the game, and has a sum that finds
 damage.
@@ -42,6 +42,7 @@ that a PAL console saves the same things, and that a Dendy does not.
 2. When an old one changed and you did not mean it, undo that.
 3. When you did mean it, **give the section a new version and still read the old
    one,** with a test that loads an old state. Only then record the new number.
+   What is new on one board goes in its `added_state`, so that no other board changes.
 
 ## Checking it on games
 

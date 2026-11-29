@@ -8,7 +8,7 @@ use super::counters::Cycles;
 use crate::board::{Board, Cartridge, LoadError};
 use crate::cpu::{Clock, IrqSource, Wires};
 use crate::region::Region;
-use crate::sound::{Blocker, RATE, Timing};
+use crate::sound::{Player, RATE};
 use forge_state::{StateIo, Stateful};
 
 /// From here on, a bank of a name table is one of the console's.
@@ -36,8 +36,7 @@ forge_state::state_fields!(Channel { timer, phase });
 /// The chip's memory, and what it plays.
 #[derive(Clone, Debug)]
 struct Waves {
-    /// These are the console's, and never change.
-    timing: &'static Timing,
+    /// It is the console's, and never changes.
     step: u32,
     /// Waves, and then eight registers for each channel.
     memory: [u8; 0x80],
@@ -46,16 +45,10 @@ struct Waves {
     steps: bool,
     off: bool,
     channels: [Channel; 8],
-    blocker: Blocker,
-    /// Up to when it has played, and how much of this sample is done.
-    at: Clock,
-    done: i64,
-    /// This frame's samples so far.
-    samples: Vec<i64>,
+    player: Player,
 }
 
-// All but the samples, which are the last frame's.
-forge_state::state_fields!(Waves { memory, address, steps, off, channels, blocker, at, done });
+forge_state::state_fields!(Waves { memory, address, steps, off, channels, player });
 
 /// How long a channel's wave is, as its register has it.
 fn wave_length(register: u8) -> u32 {
@@ -65,17 +58,13 @@ fn wave_length(register: u8) -> u32 {
 impl Waves {
     fn new(region: Region) -> Self {
         Self {
-            timing: Timing::of(region),
             step: step(region),
             memory: [0; 0x80],
             address: 0,
             steps: true,
             off: false,
             channels: [Channel::default(); 8],
-            blocker: Blocker::default(),
-            at: 0,
-            done: 0,
-            samples: Vec::new(),
+            player: Player::new(region),
         }
     }
 
@@ -94,17 +83,11 @@ impl Waves {
         self.memory[at] = data;
     }
 
-    /// Plays up to this moment, in step with the console's own sound.
+    /// Plays up to this moment.
     fn run_to(&mut self, at: Clock) {
-        if at > self.at {
-            self.done += i64::from(at - self.at) * self.timing.units;
-            self.at = at;
-            while self.done >= self.timing.sample {
-                self.done -= self.timing.sample;
-                let level = if self.off { 0 } else { self.level() };
-                let sample = self.blocker.apply(level);
-                self.samples.push(sample);
-            }
+        for _ in 0..self.player.due(at) {
+            let level = if self.off { 0 } else { self.level() };
+            self.player.push(level);
         }
     }
 
@@ -268,19 +251,16 @@ impl Board for N163 {
     }
     fn add_sound(&mut self, now: Clock, samples: &mut [i16]) {
         self.waves.run_to(now);
-        debug_assert_eq!(samples.len(), self.waves.samples.len());
-        for (sample, more) in samples.iter_mut().zip(self.waves.samples.drain(..)) {
-            *sample = (i64::from(*sample) + more).clamp(-32768, 32767) as i16;
-        }
+        self.waves.player.add_to(samples);
     }
     fn end_frame(&mut self, frame: Clock) {
         self.cycles.end_frame(frame);
-        self.waves.at = self.waves.at.saturating_sub(frame);
+        self.waves.player.end_frame(frame);
     }
     fn reset(&mut self) {
         self.cycles = Cycles::ON;
-        let Waves { timing, step, memory, off, .. } = self.waves;
-        self.waves = Waves { timing, step, memory, off, ..Waves::new(Region::Ntsc) };
+        let Waves { memory, off, .. } = self.waves;
+        self.waves = Waves { memory, off, ..Waves::new(self.waves.player.region()) };
     }
     fn state(&mut self, io: &mut StateIo) {
         self.memory.state(io);
@@ -290,7 +270,7 @@ impl Board for N163 {
         self.waves.state(io);
         let waves = &self.waves;
         let channels = waves.channels.iter().all(|c| c.timer < 8 << 20 && c.phase < wave_length(0));
-        if !channels || waves.address > 0x7f || !(0..waves.timing.sample).contains(&waves.done) {
+        if !channels || waves.address > 0x7f || !waves.player.is_right() {
             io.fail("the Namco 163 cannot be like this");
         }
     }
@@ -366,7 +346,7 @@ mod tests {
             }
             let length = 1_789_773 / 10 * CYCLE / steps;
             (1..=steps).for_each(|i| board.waves.run_to(i * length));
-            board.waves.samples.clone()
+            board.waves.player.samples().to_vec()
         };
         let samples = play(1);
         assert_eq!(samples, play(10));

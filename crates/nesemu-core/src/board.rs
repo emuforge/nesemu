@@ -3,6 +3,7 @@
 use crate::cpu::{Clock, Wires};
 use crate::ppu::View;
 use crate::region::Region;
+use crate::sound::Played;
 use forge_state::StateIo;
 use std::fmt;
 
@@ -74,8 +75,18 @@ pub trait Board: Clone + Send + 'static {
     fn reset(&mut self) {
         self.end_frame(Clock::MAX);
     }
-    /// Saves or loads what the board and its memory have. What cannot change is not in it.
+    /// Saves or loads what the board and its memory have. What cannot change is not in it. This
+    /// is version 1, and never changes.
     fn state(&mut self, io: &mut StateIo);
+    /// The version of what is saved. Each board has its own, so that what is added to one does
+    /// not change the others.
+    fn state_version(&self) -> u32 {
+        1
+    }
+    /// Saves or loads what came after version 1. For a state from before it, `version` is less
+    /// than [`Board::state_version`], and nothing of it is there. It starts again, and
+    /// sound does so where the console's is.
+    fn added_state(&mut self, _io: &mut StateIo, _version: u32, _played: Played) {}
     /// The memory that a battery keeps, if there is any.
     fn battery(&self) -> Option<&[u8]> {
         None
@@ -354,6 +365,12 @@ impl<B: Board, const DENDY: bool> Board for Abroad<B, DENDY> {
     }
     fn state(&mut self, io: &mut StateIo) {
         self.0.state(io);
+    }
+    fn state_version(&self) -> u32 {
+        self.0.state_version()
+    }
+    fn added_state(&mut self, io: &mut StateIo, version: u32, played: Played) {
+        self.0.added_state(io, version, played);
     }
     fn battery(&self) -> Option<&[u8]> {
         self.0.battery()

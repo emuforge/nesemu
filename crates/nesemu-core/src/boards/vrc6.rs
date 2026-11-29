@@ -7,7 +7,7 @@ use super::konami::VrcIrq;
 use super::{HORIZONTAL, Mapper, Memory, VERTICAL};
 use crate::cpu::{Clock, Wires};
 use crate::region::Region;
-use crate::sound::{Blocker, Timing};
+use crate::sound::{Player, Timing};
 use forge_state::StateIo;
 
 /// How loud a step of a channel is.
@@ -101,47 +101,26 @@ impl Channel {
     }
 }
 
-/// The chip's sound, in step with the console's own.
+/// The chip's sound.
 #[derive(Clone, Debug)]
 struct Sound {
-    /// It is the console's, and never changes.
-    timing: &'static Timing,
     channels: [Channel; 3],
-    blocker: Blocker,
-    /// Up to when it has played, and how much of this sample is done.
-    at: Clock,
-    done: i64,
-    /// This frame's samples so far.
-    samples: Vec<i64>,
+    player: Player,
 }
 
-// All but the samples, which are the last frame's.
-forge_state::state_fields!(Sound { channels, blocker, at, done });
+forge_state::state_fields!(Sound { channels, player });
 
 impl Sound {
-    fn new(timing: &'static Timing) -> Self {
-        Self {
-            timing,
-            channels: [Channel::NEW; 3],
-            blocker: Blocker::default(),
-            at: 0,
-            done: 0,
-            samples: Vec::new(),
-        }
+    fn new(region: Region) -> Self {
+        Self { channels: [Channel::NEW; 3], player: Player::new(region) }
     }
 
     fn run_to(&mut self, at: Clock) {
-        if at > self.at {
-            self.done += i64::from(at - self.at) * self.timing.units;
-            self.at = at;
-            while self.done >= self.timing.sample {
-                self.done -= self.timing.sample;
-                let [first, second, saw] = &mut self.channels;
-                let level = first.pulse(self.timing) + second.pulse(self.timing);
-                let level = level + saw.sawtooth(self.timing);
-                let sample = self.blocker.apply(level);
-                self.samples.push(sample);
-            }
+        let timing = self.player.timing();
+        for _ in 0..self.player.due(at) {
+            let [first, second, saw] = &mut self.channels;
+            let level = first.pulse(timing) + second.pulse(timing);
+            self.player.push(level + saw.sawtooth(timing));
         }
     }
 }
@@ -160,7 +139,7 @@ impl Vrc6 {
     /// The chip of mapper 24, or 26, in this kind of console.
     pub fn new(mapper: u16, region: Region) -> Self {
         let lines = if mapper == 24 { [2, 1] } else { [1, 2] };
-        Self { irq: VrcIrq::NEW, sound: Sound::new(Timing::of(region)), lines }
+        Self { irq: VrcIrq::NEW, sound: Sound::new(region), lines }
     }
 
     fn register(&self, address: u16) -> usize {
@@ -206,26 +185,23 @@ impl Mapper for Vrc6 {
     }
     fn add_sound(&mut self, now: Clock, samples: &mut [i16]) {
         self.sound.run_to(now);
-        debug_assert_eq!(samples.len(), self.sound.samples.len());
-        for (sample, more) in samples.iter_mut().zip(self.sound.samples.drain(..)) {
-            *sample = (i64::from(*sample) + more).clamp(-32768, 32767) as i16;
-        }
+        self.sound.player.add_to(samples);
     }
     fn end_frame(&mut self, frame: Clock) {
         self.irq.end_frame(frame);
-        self.sound.at = self.sound.at.saturating_sub(frame);
+        self.sound.player.end_frame(frame);
     }
     fn reset(&mut self) {
-        self.sound = Sound::new(self.sound.timing);
+        self.sound = Sound::new(self.sound.player.region());
     }
     fn state(&mut self, io: &mut StateIo) {
         io.io(&mut self.irq);
         io.io(&mut self.sound);
-        let Sound { timing, channels, done, .. } = &self.sound;
+        let Sound { channels, player } = &self.sound;
         // The longest step is 4096 times two cycles.
-        let longest = 0x1000 * 2 * timing.cycle;
+        let longest = 0x1000 * 2 * player.timing().cycle;
         let right = |c: &Channel| (0..=longest).contains(&c.timer) && c.step < 16;
-        if !channels.iter().all(right) || !(0..timing.sample).contains(done) {
+        if !channels.iter().all(right) || !player.is_right() {
             io.fail("the VRC6 cannot be like this");
         }
     }
@@ -265,20 +241,21 @@ mod tests {
     fn a_pulse_is_on_for_its_part_of_sixteen_steps() {
         for duty in 0..8 {
             let writes = [(0x9000, (duty << 4 | 10) as u8), (0x9001, 0xff), (0x9002, 0x81)];
-            let levels = levels(&writes, |s| s.channels[0].pulse(s.timing));
+            let levels = levels(&writes, |s| s.channels[0].pulse(s.player.timing()));
             let average = levels.iter().sum::<i64>() as f64 / levels.len() as f64;
             let expected = (duty + 1) as f64 / 16.0 * (10 * VOLUME) as f64;
             assert!((average / expected - 1.0).abs() < 0.02, "{duty}: {average}, {expected}");
             assert_eq!(levels.iter().max(), Some(&(10 * VOLUME)));
         }
-        let off = levels(&[(0x9000, 0x7f), (0x9001, 0xff)], |s| s.channels[0].pulse(s.timing));
+        let off =
+            levels(&[(0x9000, 0x7f), (0x9001, 0xff)], |s| s.channels[0].pulse(s.player.timing()));
         assert!(off.iter().all(|&level| level == 0));
     }
 
     #[test]
     fn the_sawtooth_adds_for_seven_steps_and_starts_again() {
         let writes = [(0xb000, 0x20), (0xb001, 0xff), (0xb002, 0x8f)];
-        let levels = levels(&writes, |s| s.channels[2].sawtooth(s.timing));
+        let levels = levels(&writes, |s| s.channels[2].sawtooth(s.player.timing()));
         // It starts each turn of seven steps at 32 and ends it at 7 times 32, and what is heard
         // is an eighth of that.
         let mut heard: Vec<_> = levels.iter().filter(|&l| l % VOLUME == 0).copied().collect();

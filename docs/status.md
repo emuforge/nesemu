@@ -30,7 +30,7 @@ emuforge.org. **A game that started there was not played by anybody.**
 
 | What | Which games it is for |
 |---|---|
-| Sound of VRC7, MMC5 and 5B, and Jaleco's speech | [a few, and their other sound is there](hw/apu.md#cartridges-with-sound) |
+| Sound of VRC7, and Jaleco's speech | [a few, and their other sound is there](hw/apu.md#cartridges-with-sound) |
 | Famicom devices, such as paddles, mats, keyboards and the tablet | [those made for them](hw/input.md#what-is-not-emulated) |
 | A barcode reader (Datach), and a microphone (Karaoke Studio) | their games start |
 | A list of wrong headers | [a few games](hw/files.md#when-the-header-is-wrong) |

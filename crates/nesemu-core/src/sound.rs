@@ -22,7 +22,7 @@ pub struct Timing {
     /// How many units a cycle takes.
     pub cycle: i64,
     /// How many cycles each of the noise's steps takes.
-    noise: [i64; 16],
+    pub noise: [i64; 16],
 }
 
 static NTSC: Timing = Timing {
@@ -87,22 +87,33 @@ impl Stateful for Blocker {
     }
 }
 
+/// The volume of a pulse or of the noise, which can go down by itself.
 #[derive(Clone, Copy, Debug)]
-struct Envelope {
-    control: u8,
+pub struct Envelope {
+    /// The register that it is written with.
+    pub control: u8,
     decay: u8,
     count: u8,
-    restart: bool,
+    /// Whether it starts again when it goes on next.
+    pub restart: bool,
 }
 
 impl Envelope {
-    const NEW: Self = Self { control: 0x10, decay: 0, count: 0, restart: false };
+    /// It when the console is turned on.
+    pub const NEW: Self = Self { control: 0x10, decay: 0, count: 0, restart: false };
 
-    fn volume(&self) -> u8 {
+    /// Whether it can be like this.
+    pub fn is_right(&self) -> bool {
+        self.decay < 16
+    }
+
+    /// The volume now, from 0 to 15.
+    pub fn volume(&self) -> u8 {
         if self.control & 0x10 != 0 { self.control & 15 } else { self.decay }
     }
 
-    fn step(&mut self) {
+    /// Goes on by a quarter of a frame.
+    pub fn step(&mut self) {
         if std::mem::take(&mut self.restart) {
             self.decay = 15;
         } else if self.count != 0 {
@@ -112,6 +123,94 @@ impl Envelope {
             self.decay = self.decay.wrapping_sub(1) & 15;
         }
         self.count = self.control & 15;
+    }
+}
+
+/// Makes the samples of a cartridge's sound, in step with the console's.
+#[derive(Clone, Debug)]
+pub struct Player {
+    /// These are the console's, and never change.
+    region: Region,
+    timing: &'static Timing,
+    blocker: Blocker,
+    /// Up to when it has played, and how much of the next sample is done.
+    at: Clock,
+    done: i64,
+    /// This frame's samples so far.
+    samples: Vec<i64>,
+}
+
+// All but the samples, which are the last frame's.
+forge_state::state_fields!(Player { blocker, at, done });
+
+impl Player {
+    /// It when the console is turned on.
+    pub fn new(region: Region) -> Self {
+        Self {
+            region,
+            timing: Timing::of(region),
+            blocker: Blocker::default(),
+            at: 0,
+            done: 0,
+            samples: Vec::new(),
+        }
+    }
+
+    /// Starts again where the console's sound is.
+    pub fn restart(&mut self, played: Played) {
+        *self = Self { at: played.at, done: played.done, ..Self::new(self.region) };
+    }
+
+    /// The console's kind.
+    pub fn region(&self) -> Region {
+        self.region
+    }
+
+    /// What is different between consoles.
+    pub fn timing(&self) -> &'static Timing {
+        self.timing
+    }
+
+    /// Goes on to this moment, and says how many samples end until then. Each of them has to be
+    /// given to [`Player::push`] before anything changes.
+    pub fn due(&mut self, at: Clock) -> usize {
+        if at > self.at {
+            self.done += i64::from(at - self.at) * self.timing.units;
+            self.at = at;
+        }
+        let samples = self.done / self.timing.sample;
+        self.done %= self.timing.sample;
+        samples as usize
+    }
+
+    /// Adds the next sample.
+    pub fn push(&mut self, level: i64) {
+        let sample = self.blocker.apply(level);
+        self.samples.push(sample);
+    }
+
+    /// This frame's samples so far.
+    #[cfg(test)]
+    pub fn samples(&self) -> &[i64] {
+        &self.samples
+    }
+
+    /// Adds this frame's samples to the console's. All that are due were pushed.
+    pub fn add_to(&mut self, samples: &mut [i16]) {
+        debug_assert_eq!(samples.len(), self.samples.len());
+        for (sample, more) in samples.iter_mut().zip(self.samples.drain(..)) {
+            *sample = (i64::from(*sample) + more).clamp(-32768, 32767) as i16;
+        }
+    }
+
+    /// Starts counting from the next frame.
+    pub fn end_frame(&mut self, frame: Clock) {
+        self.at = self.at.saturating_sub(frame);
+    }
+
+    /// Whether it can be like this.
+    pub fn is_right(&self) -> bool {
+        (0..self.timing.sample).contains(&self.done)
     }
 }
 
@@ -338,7 +437,22 @@ pub struct Sound {
     samples: Vec<i16>,
 }
 
+/// How far the console's sound has played. A cartridge's has to be as far, so that both end each
+/// sample together.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Played {
+    /// Up to when, since the frame began.
+    pub at: Clock,
+    /// How much of the next sample is done, in the units of [`Timing`].
+    pub done: i64,
+}
+
 impl Sound {
+    /// How far it has played.
+    pub fn played(&self) -> Played {
+        Played { at: self.at, done: self.done }
+    }
+
     /// Silence, from a console that was just turned on.
     pub fn new(region: Region) -> Self {
         let timing = Timing::of(region);

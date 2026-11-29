@@ -855,7 +855,13 @@ impl<B: Board> Console<B> {
                 m.ports.reset();
             }
         });
-        io.section(*b"CART", 1, |io, _| m.board.state(io));
+        let (newest, played) = (m.board.state_version(), m.apu.sound.played());
+        io.section(*b"CART", newest, |io, version| {
+            m.board.state(io);
+            if newest > 1 {
+                m.board.added_state(io, version, played);
+            }
+        });
     }
 
     /// The last frame's sound: one channel, at [`crate::sound::RATE`].
@@ -1093,7 +1099,7 @@ pub fn load_in(
         (67, _) => rare(&c, Sunsoft3::NEW, made)?,
         (68, 1) => on(Banked::new(&c, Sunsoft4::<true>::NEW)?, made),
         (68, _) => on(Banked::new(&c, Sunsoft4::<false>::NEW)?, made),
-        (69, _) => on(Banked::new(&c, Fme7::NEW)?, made),
+        (69, _) => on(Banked::new(&c, Fme7::new(c.region))?, made),
         (73, _) => rare(&c, Vrc3::NEW, made)?,
         (75, _) => rare(&c, Vrc1::NEW, made)?,
         (76, _) => rare(&c, Dxrom::N3446, made)?,
@@ -1502,6 +1508,45 @@ mod tests {
         }
     }
 
+    /// Saves a state as it was before this board had anything but version 1, and reads it.
+    ///
+    /// The console is in the middle of a sample here, and a cartridge's sound has to end each
+    /// one with it. Adding it checks that there are as many samples as the console's.
+    fn read_a_state_from_before_its_sound<B: Board>(game: &[u8], board: impl Fn(&Cartridge) -> B) {
+        for frames in 10..20 {
+            let mut console = Console::new(board(&Cartridge::read(game).unwrap()), 0);
+            (0..frames).for_each(|_| console.run_frame([0, 0]));
+            assert_eq!(console.machine.board.state_version(), 2);
+            let mut io = StateIo::save();
+            let Console { cpu, machine: m } = &mut console;
+            io.section(*b"CPU ", 1, |io, _| io.io(cpu));
+            io.section(*b"PPU ", 1, |io, _| io.io(&mut m.ppu));
+            io.section(*b"APU ", 1, |io, _| io.io(&mut m.apu));
+            io.section(*b"MACH", 2, |io, _| {
+                io.io(&mut MachineState(m));
+                io.io(&mut m.ports);
+            });
+            io.section(*b"CART", 1, |io, _| m.board.state(io));
+            let mut new = load(game, 0xff).unwrap();
+            (0..7).for_each(|_| new.run_frame([0, 0].into()));
+            new.load(&io.into_bytes()).unwrap();
+            for _ in 0..20 {
+                console.run_frame([0, 0]);
+                new.run_frame([0, 0].into());
+                assert_eq!((console.ram(), console.sound()), (new.ram(), new.sound()));
+            }
+        }
+    }
+
+    #[test]
+    fn a_state_from_before_a_boards_sound_is_read_and_goes_on_in_step() {
+        let game = |mapper| games().into_iter().find(|game| game.0 == mapper).unwrap().1;
+        read_a_state_from_before_its_sound(&game(5), |c| Mmc5::new(c).unwrap());
+        read_a_state_from_before_its_sound(&game(69), |c| {
+            Banked::new(c, Fme7::new(c.region)).unwrap()
+        });
+    }
+
     #[test]
     fn a_reset_keeps_memory_and_starts_every_game_again_and_it_can_be_saved_after_it() {
         for (mapper, game) in games() {
@@ -1589,7 +1634,7 @@ mod tests {
         (2, 17063003863119921987),
         (3, 5490403243654688323),
         (4, 1366384511237156675),
-        (5, 13020277668331790811),
+        (5, 9645793184827892162),
         (7, 5490403243654688323),
         (9, 3617831480810072683),
         (13, 3599428897731067407),
@@ -1598,7 +1643,7 @@ mod tests {
         (34, 17063003863119921987),
         (47, 2735488608930475108),
         (66, 17063003863119921987),
-        (69, 16248706132387307206),
+        (69, 13331237590388168014),
         (118, 1366384511237156675),
         (119, 1366384511237156675),
         (206, 12572076217615156580),
