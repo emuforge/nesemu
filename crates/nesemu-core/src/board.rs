@@ -57,6 +57,8 @@ pub trait Board: Clone + Send + 'static {
     fn mask_written(&mut self, _on: bool) {}
     /// Counts the processor's cycles until now.
     fn count_cycles(&mut self, _wires: &mut Wires) {}
+    /// Adds the cartridge's own sound to this frame's samples, which end now.
+    fn add_sound(&mut self, _now: Clock, _samples: &mut [i16]) {}
     /// Starts counting from the next frame.
     #[inline(always)]
     fn end_frame(&mut self, _frame: Clock) {}
@@ -135,6 +137,7 @@ impl Cartridge {
             9 => "MMC2",
             13 => "CPROM",
             18 => "SS88006",
+            19 => "Namco 163",
             34 => "BNROM",
             47 => "QJ",
             66 => "GxROM",

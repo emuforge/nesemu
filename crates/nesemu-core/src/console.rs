@@ -11,6 +11,7 @@ use crate::{
     board::{Board, Cartridge, LoadError, Nrom},
     boards::counters::{Fme7, Ss88006},
     boards::mmc5::Mmc5,
+    boards::n163::N163,
     boards::{Axrom, Banked, Bnrom, Cnrom, Cprom, Dxrom, Gxrom, Mmc1, Mmc2, Mmc3, Uxrom},
     cpu::{Bus, CYCLE, Clock, Cpu, NEVER, Wires},
     ppu::{self, DOT, HEIGHT, LINE, Ppu, VBLANK_END, WIDTH, ctrl, mask, status},
@@ -736,6 +737,7 @@ impl<B: Board> Machine<B> {
             self.run_first_read(wires, load_at + 2 * CYCLE, 0);
         }
         self.apu.run_to(wires.now);
+        self.board.add_sound(wires.now, self.apu.sound.samples_mut());
         self.apu.end_frame(frame);
         self.board.end_frame(frame);
         self.strobe_at = self.strobe_at.saturating_sub(frame);
@@ -928,6 +930,7 @@ pub fn load(file: &[u8], ram_fill: u8) -> Result<Box<dyn Nes>, LoadError> {
             on(Banked::new(&c, Cprom)?, ram_fill)
         }
         (18, _) => on(Banked::new(&c, Ss88006::NEW)?, ram_fill),
+        (19, _) => on(N163::new(&c)?, ram_fill),
         // With patterns, it is another board.
         (34, _) if c.patterns.is_empty() => on(Banked::new(&c, Bnrom)?, ram_fill),
         (47, _) => on(Banked::new(&c, Mmc3::QJ)?, ram_fill),
@@ -1045,7 +1048,7 @@ mod tests {
             file.extend((0..usize::from(patterns) * 0x2000).map(|i| ((i * 7) >> 3) as u8));
             file
         };
-        [0, 1, 2, 3, 4, 5, 7, 9, 13, 18, 34, 47, 66, 69, 118, 119, 206]
+        [0, 1, 2, 3, 4, 5, 7, 9, 13, 18, 19, 34, 47, 66, 69, 118, 119, 206]
             .map(|mapper| (mapper, file(mapper)))
             .into()
     }
@@ -1161,6 +1164,7 @@ mod tests {
                     add!(Banked::new(&c, Cprom));
                 }
                 18 => add!(Banked::new(&c, Ss88006::NEW)),
+                19 => add!(N163::new(&c)),
                 69 => add!(Banked::new(&c, Fme7::NEW)),
                 34 => add!(Banked::new(&c, Bnrom)),
                 47 => add!(Banked::new(&c, Mmc3::QJ)),
@@ -1177,7 +1181,7 @@ mod tests {
         assert_eq!(shapes, RECORDED);
     }
 
-    const RECORDED: [(u8, u64); 18] = [
+    const RECORDED: [(u8, u64); 19] = [
         (0, 12574323497332282798),
         (1, 546414046220618680),
         (2, 17993804701814046358),
@@ -1188,6 +1192,7 @@ mod tests {
         (9, 5188390622105709104),
         (13, 12065023241978711024),
         (18, 15761684692617405508),
+        (19, 18074032739067342642),
         (34, 17993804701814046358),
         (47, 10967090666424763311),
         (66, 17993804701814046358),

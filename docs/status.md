@@ -2,7 +2,7 @@
 
 What works today, and what does not. `ROADMAP.md` says what comes next.
 
-It runs NTSC games with mappers 0, 1, 2, 3, 4, 5, 7, 9, 13, 18, 34
+It runs NTSC games with mappers 0, 1, 2, 3, 4, 5, 7, 9, 13, 18, 19, 34
 (BNROM only), 47, 66, 69, 118, 119 and 206, with sound, as a library and
 in a standalone app. The base and its license are in `ATTRIBUTION.md`.
 
@@ -13,10 +13,11 @@ in a standalone app. The base and its license are in `ATTRIBUTION.md`.
 - **Picture:** the exact version, one dot at a time, with its registers, for
   NTSC. There is no fast version. The colours are those of the base's standard
   decoder.
-- **Sound:** all five channels, at 48 kHz. No cartridge's own sound chip.
+- **Sound:** all five channels, at 48 kHz, and Namco 163's own. Its volume beside
+  them is that of the base's core. No other cartridge's sound chip.
 - **Cartridges:** NROM, MMC1, MMC2, MMC5 (without its sound, which a console for
   the US does not play), UxROM, CNROM, CPROM, AxROM, BNROM, GxROM,
-  DxROM, SS88006 (without its speech) and FME-7 (without a 5B's sound), and MMC3 with its variants MC-ACC, MMC6, TxSROM, TQROM and QJ. MMC6 is
+  DxROM, SS88006 (without its speech), Namco 163 and FME-7 (without a 5B's sound), and MMC3 with its variants MC-ACC, MMC6, TxSROM, TQROM and QJ. MMC6 is
   the only one with MMC3's revision A, as a header does not name it. Only
   BNROM, CPROM and GxROM have bus conflicts. The board is the one that the header names, even when the
   header is wrong.

@@ -13,16 +13,18 @@ const SETUP: Clock = 2 * CYCLE;
 
 /// Which cycles were counted.
 #[derive(Clone, Copy, Debug)]
-struct Cycles {
+pub struct Cycles {
     next: Clock,
     on: bool,
 }
 
 impl Cycles {
     const NEW: Self = Self { next: 0, on: false };
+    /// A counter that is always on.
+    pub const ON: Self = Self { next: 0, on: true };
 
     /// Counts each cycle until now. `count` says whether one interrupts.
-    fn run(&mut self, wires: &mut Wires, mut count: impl FnMut() -> bool) {
+    pub fn run(&mut self, wires: &mut Wires, mut count: impl FnMut() -> bool) {
         while self.next <= wires.now {
             if self.on && count() {
                 wires.irq(IrqSource::Cartridge, self.next + SETUP);
@@ -31,7 +33,8 @@ impl Cycles {
         }
     }
 
-    fn end_frame(&mut self, frame: Clock) {
+    /// Starts counting from the next frame.
+    pub fn end_frame(&mut self, frame: Clock) {
         self.next = self.next.saturating_sub(frame);
     }
 }

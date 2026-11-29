@@ -11,8 +11,9 @@ use forge_state::{StateIo, Stateful};
 pub const RATE: u32 = 48_000;
 /// The unit of time here is a part of a master clock, so that a sample is a whole number of them:
 /// there are 236.25 MHz / 11 master clocks a second.
-const UNITS: i64 = 88;
-const SAMPLE: i64 = 39_375;
+pub const UNITS: i64 = 88;
+/// How long a sample is, in that unit.
+pub const SAMPLE: i64 = 39_375;
 const CYCLE_UNITS: i64 = CYCLE as i64 * UNITS;
 
 /// When the pulses and the noise first step after the console is turned on.
@@ -26,6 +27,28 @@ const NOISE_PERIODS: [i64; 16] =
     [4, 8, 16, 32, 64, 96, 128, 160, 202, 254, 380, 508, 762, 1016, 2034, 4068];
 /// What the triangle plays, as an average, when it is too high to hear.
 const TRIANGLE_AVERAGE: u8 = 7;
+
+/// What keeps the average of a sound at zero.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Blocker([i64; 3]);
+
+impl Blocker {
+    /// The next sample, around zero.
+    pub fn apply(&mut self, level: i64) -> i64 {
+        let [sum, before, out] = &mut self.0;
+        *sum -= *before;
+        *before = level << 15;
+        *sum += *before - *out * 3;
+        *out = *sum >> 15;
+        *out
+    }
+}
+
+impl Stateful for Blocker {
+    fn state(&mut self, io: &mut StateIo) {
+        io.io(&mut self.0);
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 struct Envelope {
@@ -258,8 +281,7 @@ pub struct Sound {
     done: i64,
     sum: i64,
     next_sum: i64,
-    /// What keeps the average at zero.
-    blocker: [i64; 3],
+    blocker: Blocker,
     pulse_levels: [i64; 31],
     other_levels: [i64; 203],
     samples: Vec<i16>,
@@ -282,7 +304,7 @@ impl Sound {
             sum: 0,
             next_sum: 0,
             // It starts settled on what the triangle's first level gives.
-            blocker: [0, other_levels[45] << 15, 0],
+            blocker: Blocker([0, other_levels[45] << 15, 0]),
             pulse_levels: std::array::from_fn(|i| level(i, 9552, 8128, 900)),
             other_levels,
             samples: Vec::with_capacity(1024),
@@ -292,6 +314,11 @@ impl Sound {
     /// The samples since [`Sound::begin_frame`].
     pub fn samples(&self) -> &[i16] {
         &self.samples
+    }
+
+    /// The same, for a cartridge to add its own.
+    pub fn samples_mut(&mut self) -> &mut [i16] {
+        &mut self.samples
     }
 
     /// Forgets the last frame's samples.
@@ -409,12 +436,7 @@ impl Sound {
         let level = self.sum / (SAMPLE * 2 * SAMPLE);
         self.sum = std::mem::take(&mut self.next_sum);
         self.done = 0;
-        let [sum, before, out] = &mut self.blocker;
-        *sum -= *before;
-        *before = level << 15;
-        *sum += *before - *out * 3;
-        *out = *sum >> 15;
-        self.samples.push((*out).clamp(-32768, 32767) as i16);
+        self.samples.push(self.blocker.apply(level).clamp(-32768, 32767) as i16);
     }
 }
 
