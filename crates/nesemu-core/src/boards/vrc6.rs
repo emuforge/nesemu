@@ -27,7 +27,9 @@ struct Channel {
 forge_state::state_fields!(Channel { control, length, timer, step, level });
 
 impl Channel {
-    const NEW: Self = Self { control: 0, length: 0, timer: 0, step: 0, level: 0 };
+    /// A channel when the console is turned on. That its length is 1 is the base's choice. It can
+    /// be heard: Mouryou Senki Madara turns a channel on before it has written all of its length.
+    const NEW: Self = Self { control: 0, length: 1, timer: 0, step: 0, level: 0 };
 
     fn write(&mut self, register: usize, data: u8) {
         match register {
@@ -43,12 +45,20 @@ impl Channel {
         (self.length & 0x8000 != 0 && volume != 0 && length >= 4).then_some(length + 1)
     }
 
-    /// Goes on by a sample, and gives the average of what `step` says each step's level is.
-    fn play(&mut self, period: i64, sample: i64, step: impl Fn(&mut Self) -> i64, now: i64) -> i64 {
+    /// Goes on by a sample, and gives the average of the levels in it. `now` is the level before
+    /// that, and `step` goes to the next one. The result is in parts of `parts` of a level, which
+    /// are only rounded down at the end.
+    fn play(
+        &mut self,
+        period: i64,
+        sample: i64,
+        (now, parts): (i64, i64),
+        step: impl Fn(&mut Self) -> i64,
+    ) -> i64 {
         let before = self.timer;
         self.timer -= sample;
         if self.timer >= 0 {
-            return now * VOLUME;
+            return now / parts * VOLUME;
         }
         let mut sum = before * now;
         while self.timer < 0 {
@@ -56,7 +66,7 @@ impl Channel {
             sum += (-self.timer).min(period) * level;
             self.timer += period;
         }
-        (sum * VOLUME + sample / 2) / sample
+        (sum / parts * VOLUME + sample / 2) / sample
     }
 
     fn pulse(&mut self, timing: &Timing) -> i64 {
@@ -70,22 +80,23 @@ impl Channel {
             c.step = (c.step + 1) & 15;
             level(c)
         };
-        self.play(period * timing.cycle, timing.sample, step, now)
+        self.play(period * timing.cycle, timing.sample, (now, 1), step)
     }
 
     fn sawtooth(&mut self, timing: &Timing) -> i64 {
         let add = self.control & 0x3f;
         let Some(period) = self.period(add) else { return 0 };
-        let now = i64::from(self.level >> 3);
+        let now = i64::from(self.level);
         let step = |c: &mut Self| {
             c.step += 1;
             if c.step >= 7 {
                 (c.step, c.level) = (0, 0);
             }
             c.level = c.level.wrapping_add(add);
-            i64::from(c.level >> 3)
+            i64::from(c.level)
         };
-        self.play(period * 2 * timing.cycle, timing.sample, step, now)
+        // What is heard is an eighth of what it has added up.
+        self.play(period * 2 * timing.cycle, timing.sample, (now, 8), step)
     }
 }
 
@@ -275,5 +286,27 @@ mod tests {
         let expected = [4, 8, 12, 16, 20, 24, 28].map(|level| level * VOLUME);
         assert!(expected.iter().all(|level| heard.contains(level)), "{heard:?}");
         assert_eq!(levels.iter().max(), Some(&(28 * VOLUME)));
+    }
+
+    #[test]
+    fn the_sawtooths_level_is_rounded_down_once_for_each_sample() {
+        // A sample that is one half 7 and one half 14 is 10.5 eighths. Each of its halves alone
+        // would be rounded down to 0 and 1.
+        let mut saw = Channel { level: 7, step: 0, timer: 50, control: 7, ..Channel::NEW };
+        let step = |c: &mut Channel| {
+            c.level += 7;
+            i64::from(c.level)
+        };
+        assert_eq!(saw.play(1000, 100, (7, 8), step), (50 * 21 / 8 * VOLUME + 50) / 100);
+        assert_eq!((saw.timer, saw.level), (950, 14));
+    }
+
+    #[test]
+    fn a_channel_that_is_on_before_its_length_is_whole_has_the_length_from_power_on() {
+        let mut channel = Channel::NEW;
+        channel.write(2, 0x81);
+        assert_eq!(channel.period(1), Some(0x102));
+        channel.write(1, 0x53);
+        assert_eq!(channel.period(1), Some(0x154));
     }
 }
