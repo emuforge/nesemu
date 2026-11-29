@@ -119,6 +119,9 @@ impl Cartridge {
             3 => "CNROM",
             4 => "MMC3",
             7 => "AxROM",
+            66 => "GxROM",
+            118 => "TxSROM",
+            206 => "DxROM",
             _ => "unknown",
         }
     }

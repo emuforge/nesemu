@@ -2,7 +2,7 @@
 
 What works today, and what does not. `ROADMAP.md` says what comes next.
 
-It runs NTSC games with mappers 0, 1, 2, 3, 4 and 7, with sound, as a library and
+It runs NTSC games with mappers 0, 1, 2, 3, 4, 7, 66, 118 and 206, with sound, as a library and
 in a standalone app. The base and its license are in `ATTRIBUTION.md`.
 
 - **Accuracy:** all 147 tests of AccuracyCoin (commit `fa5e1346`) pass, as they
@@ -13,9 +13,9 @@ in a standalone app. The base and its license are in `ATTRIBUTION.md`.
   NTSC. There is no fast version. The colours are those of the base's standard
   decoder.
 - **Sound:** all five channels, at 48 kHz. No cartridge's own sound chip.
-- **Cartridges:** NROM, MMC1, UxROM, CNROM, MMC3 and AxROM. A game with MMC6 or
-  MC-ACC, which are variants of MMC3, is refused with a message. Bus conflicts
-  are not emulated. The board is the one that the header names, even when the
+- **Cartridges:** NROM, MMC1, UxROM, CNROM, AxROM, GxROM and DxROM, and MMC3 with
+  its variants MC-ACC and TxSROM. A game with MMC6, another variant, is
+  refused with a message. Only GxROM has bus conflicts. The board is the one that the header names, even when the
   header is wrong.
 - **Controllers:** two standard ones. There is no light gun, Power Pad or
   adapter for four players, so games that need one cannot be played.

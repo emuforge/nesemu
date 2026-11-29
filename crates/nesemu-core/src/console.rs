@@ -9,7 +9,7 @@ use forge_state::{StateIo, Stateful};
 use crate::{
     apu::Apu,
     board::{Board, Cartridge, LoadError, Nrom},
-    boards::{Axrom, Banked, Cnrom, Mmc1, Mmc3, Uxrom},
+    boards::{Axrom, Banked, Cnrom, Dxrom, Gxrom, Mmc1, Mmc3, Uxrom},
     cpu::{Bus, CYCLE, Clock, Cpu, NEVER, Wires},
     ppu::{self, DOT, HEIGHT, LINE, Ppu, VBLANK_END, WIDTH, ctrl, mask, status},
 };
@@ -891,9 +891,12 @@ pub fn load(file: &[u8], ram_fill: u8) -> Result<Box<dyn Nes>, LoadError> {
         (2, _) => on(Banked::new(&c, Uxrom)?, ram_fill),
         (3, _) => on(Banked::new(&c, Cnrom)?, ram_fill),
         (4, 1) => return Err(LoadError::Chip("MMC6")),
-        (4, 3) => return Err(LoadError::Chip("MC-ACC")),
+        (4, 3) => on(Banked::new(&c, Mmc3::MC_ACC)?, ram_fill),
         (4, _) => on(Banked::new(&c, Mmc3::NEW)?, ram_fill),
         (7, _) => on(Banked::new(&c, Axrom)?, ram_fill),
+        (66, _) => on(Banked::new(&c, Gxrom)?, ram_fill),
+        (118, _) => on(Banked::new(&c, Mmc3::TXSROM)?, ram_fill),
+        (206, _) => on(Banked::new(&c, Dxrom::NEW)?, ram_fill),
         (n, _) => return Err(LoadError::Mapper(n)),
     })
 }
@@ -987,7 +990,8 @@ mod tests {
         ];
         let file = |mapper: u8| {
             let (banks, patterns) = if mapper == 0 { (2, 1) } else { (8, (mapper % 2) * 4) };
-            let mut file = vec![b'N', b'E', b'S', 0x1a, banks, patterns, mapper << 4 | 2, 0];
+            let mut file =
+                vec![b'N', b'E', b'S', 0x1a, banks, patterns, mapper << 4 | 2, mapper & 0xf0];
             file.resize(16, 0);
             for _ in 0..usize::from(banks) * 2 {
                 let mut bank = vec![0xea; 0x2000];
@@ -998,7 +1002,7 @@ mod tests {
             file.extend((0..usize::from(patterns) * 0x2000).map(|i| ((i * 7) >> 3) as u8));
             file
         };
-        [0, 1, 2, 3, 4, 7].map(|mapper| (mapper, file(mapper))).into()
+        [0, 1, 2, 3, 4, 7, 66, 118, 206].map(|mapper| (mapper, file(mapper))).into()
     }
 
     #[test]
@@ -1104,18 +1108,24 @@ mod tests {
                 2 => add!(Banked::new(&c, Uxrom)),
                 3 => add!(Banked::new(&c, Cnrom)),
                 4 => add!(Banked::new(&c, Mmc3::NEW)),
-                _ => add!(Banked::new(&c, Axrom)),
+                7 => add!(Banked::new(&c, Axrom)),
+                66 => add!(Banked::new(&c, Gxrom)),
+                118 => add!(Banked::new(&c, Mmc3::TXSROM)),
+                _ => add!(Banked::new(&c, Dxrom::NEW)),
             }
         }
         assert_eq!(shapes, RECORDED);
     }
 
-    const RECORDED: [(u8, u64); 6] = [
+    const RECORDED: [(u8, u64); 9] = [
         (0, 12574323497332282798),
         (1, 546414046220618680),
         (2, 17993804701814046358),
         (3, 1234394160802227416),
         (4, 15064261824593041950),
         (7, 1234394160802227416),
+        (66, 17993804701814046358),
+        (118, 15064261824593041950),
+        (206, 15469944073375530797),
     ];
 }

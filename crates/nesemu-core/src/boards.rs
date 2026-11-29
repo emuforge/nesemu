@@ -1,7 +1,8 @@
-//! Boards that switch banks: mappers 1, 2, 3, 4 and 7.
+//! Boards that switch banks: mappers 1, 2, 3, 4, 7, 66, 118 and 206.
 //!
 //! Ported from Nestopia's `NstBoardMmc1`, `NstBoardUxRom`, `NstBoardCxRom`, `NstBoardMmc3`,
-//! `NstBoardAxRom` and `NstTimer.hpp` (`ATTRIBUTION.md`).
+//! `NstBoardAxRom`, `NstBoardAcclaimMcAcc`, `NstBoardTxRom`, `NstBoardGxRom`,
+//! `NstBoardNamcot34xx` and `NstTimer.hpp` (`ATTRIBUTION.md`).
 
 use crate::board::{Board, Cartridge, LoadError, NAMES_AT_POWER_ON};
 use crate::cpu::{CYCLE, Clock, IrqSource, Wires};
@@ -286,6 +287,58 @@ impl Mapper for Axrom {
     }
 }
 
+/// GxROM, mapper 66: all 32 KiB of program and all 8 KiB of patterns change.
+#[derive(Clone, Copy, Debug)]
+pub struct Gxrom;
+
+impl Mapper for Gxrom {
+    fn power_on(&mut self, memory: &mut Memory) {
+        memory.map_program(0, 4, 0);
+    }
+    fn before_write(&self, _now: Clock, _address: u16, _data: u8) -> Option<Clock> {
+        Some(0)
+    }
+    fn write(&mut self, memory: &mut Memory, _wires: &mut Wires, address: u16, data: u8) {
+        // The program answers too, and a bit is set only when both set it.
+        let bank = memory.program_banks[usize::from(address >> 13 & 3)];
+        let data = data & memory.program[bank + usize::from(address & 0x1fff)];
+        memory.map_patterns(0, 8, data.into());
+        memory.map_program(0, 4, (data >> 4).into());
+    }
+}
+
+/// DxROM, mapper 206: MMC3's banks, without its lines, its name tables or its other modes.
+#[derive(Clone, Copy, Debug)]
+pub struct Dxrom {
+    control: u8,
+}
+
+impl Dxrom {
+    /// The chip when it is turned on.
+    pub const NEW: Self = Self { control: 0 };
+}
+
+impl Mapper for Dxrom {
+    fn before_write(&self, _now: Clock, address: u16, _data: u8) -> Option<Clock> {
+        (address & 0xe001 == 0x8001 && self.control & 7 < 6).then_some(0)
+    }
+    fn write(&mut self, memory: &mut Memory, _wires: &mut Wires, address: u16, data: u8) {
+        let bank = usize::from(data);
+        match (address & 0xe001, usize::from(self.control & 7)) {
+            (0x8000, _) => self.control = data,
+            (0x8001, i @ 0..2) => memory.map_patterns(2 * i, 2, (bank & 0x3f) >> 1),
+            (0x8001, i @ 2..6) => memory.map_patterns(i + 2, 1, bank & 0x3f | 0x40),
+            (0x8001, i) => memory.map_program(i - 6, 1, bank),
+            _ => {}
+        }
+    }
+    fn state(&mut self, io: &mut StateIo) {
+        Stateful::state(self, io);
+    }
+}
+
+forge_state::state_fields!(Dxrom { control });
+
 /// MMC1, mapper 1, revision B2. Its registers are written one bit at a time.
 #[derive(Clone, Copy, Debug)]
 pub struct Mmc1 {
@@ -402,6 +455,10 @@ pub struct Mmc3 {
     line: bool,
     /// When a rise of the line counts again.
     counts_at: Clock,
+    /// How long the line has to wait for that. It is the chip's, and never changes.
+    filter: Clock,
+    /// Whether the pattern banks choose the name tables too. It is the board's, and never changes.
+    names_by_pattern: bool,
 }
 
 impl Mmc3 {
@@ -416,7 +473,13 @@ impl Mmc3 {
         enabled: false,
         line: false,
         counts_at: 0,
+        filter: FILTER,
+        names_by_pattern: false,
     };
+    /// MC-ACC, submapper 3: Acclaim's own chip. Its line has to wait longer.
+    pub const MC_ACC: Self = Self { filter: 39 * DOT, ..Self::NEW };
+    /// TxSROM, mapper 118: the highest bit of a pattern bank chooses a name table.
+    pub const TXSROM: Self = Self { names_by_pattern: true, ..Self::NEW };
 
     fn update(&self, memory: &mut Memory) {
         let swapped = if self.control & 0x40 != 0 { 2 } else { 0 };
@@ -427,6 +490,9 @@ impl Mmc3 {
         let swapped = if self.control & 0x80 != 0 { 4 } else { 0 };
         for (i, &bank) in self.patterns.iter().enumerate() {
             memory.map_patterns(i ^ swapped, 1, bank.into());
+            if self.names_by_pattern && i ^ swapped < 4 {
+                memory.name_banks[i ^ swapped] = bank >> 7 ^ 1;
+            }
         }
     }
 }
@@ -465,7 +531,7 @@ impl Mapper for Mmc3 {
                 }
                 self.update(memory);
             }
-            0xa000 if !memory.four_screens => {
+            0xa000 if !memory.four_screens && !self.names_by_pattern => {
                 memory.name_banks = if data & 1 != 0 { HORIZONTAL } else { VERTICAL };
             }
             0xa000 => {}
@@ -489,7 +555,7 @@ impl Mapper for Mmc3 {
             return;
         }
         let counts = at >= self.counts_at;
-        self.counts_at = at + FILTER;
+        self.counts_at = at + self.filter;
         if !counts {
             return;
         }
@@ -602,6 +668,65 @@ mod tests {
         assert_eq!(w.irq_low(), IrqSource::Cartridge as u8);
         board.write(&mut w, 0xe000, 0);
         assert_eq!(w.irq_low(), 0);
+    }
+
+    #[test]
+    fn mc_acc_waits_longer_than_mmc3_before_a_rise_counts_again() {
+        let lines = |chip: Mmc3| {
+            let (mut board, mut w) = (Banked::new(&cartridge(16, 16), chip).unwrap(), wires());
+            for (address, data) in [(0xc000, 1), (0xc001, 0), (0xe001, 0)] {
+                board.write(&mut w, address, data);
+            }
+            for at in [1000, 1000 + 20 * DOT] {
+                board.address_changed(&mut w, 0x1000, at);
+                board.address_changed(&mut w, 0, at + 1);
+            }
+            w.irq_low()
+        };
+        assert_eq!(lines(Mmc3::NEW), IrqSource::Cartridge as u8);
+        assert_eq!(lines(Mmc3::MC_ACC), 0);
+    }
+
+    #[test]
+    fn txsrom_chooses_name_tables_with_the_pattern_banks_that_are_seen_first() {
+        let mut board = Banked::new(&cartridge(16, 128), Mmc3::TXSROM).unwrap();
+        let mut w = wires();
+        let mut set = |board: &mut Banked<Mmc3>, control: u8, bank| {
+            board.write(&mut w, 0x8000, control);
+            board.write(&mut w, 0x8001, bank);
+        };
+        set(&mut board, 0, 0x80);
+        assert_eq!(board.memory.name_banks, [0, 0, 1, 1]);
+        set(&mut board, 0x82, 0x80);
+        assert_eq!(board.memory.name_banks, [0, 1, 1, 1]);
+        board.write(&mut wires(), 0xa000, 1);
+        assert_eq!(board.memory.name_banks, [0, 1, 1, 1], "this board has no such register");
+    }
+
+    #[test]
+    fn gxrom_takes_only_the_bits_that_its_program_also_has() {
+        let mut board = Banked::new(&cartridge(16, 32), Gxrom).unwrap();
+        assert_eq!(programs(&mut board), [0, 1, 2, 3]);
+        // Bank 3 has only threes there.
+        board.write(&mut wires(), 0xe000, 0x32);
+        assert_eq!((programs(&mut board), board.pattern(0)), ([0, 1, 2, 3], 16));
+        board.memory.program[0x10] = 0xff;
+        board.write(&mut wires(), 0x8010, 0x31);
+        assert_eq!((programs(&mut board), board.pattern(0)), ([12, 13, 14, 15], 8));
+    }
+
+    #[test]
+    fn dxrom_has_small_patterns_in_the_second_half_and_two_program_banks() {
+        let (mut board, mut w) = (Banked::new(&cartridge(16, 128), Dxrom::NEW).unwrap(), wires());
+        for (register, bank) in [(0, 5), (2, 3), (6, 9), (7, 4)] {
+            board.write(&mut w, 0x8000, register);
+            board.write(&mut w, 0x8001, bank);
+        }
+        assert_eq!(programs(&mut board), [9, 4, 14, 15]);
+        assert_eq!([0, 0x400, 0x1000].map(|a| board.pattern(a)), [4, 5, 0x43]);
+        // Nothing but the first 8 KiB has registers.
+        board.write(&mut w, 0xa000, 1);
+        assert_eq!(board.memory.name_banks, VERTICAL);
     }
 
     #[test]
