@@ -1,0 +1,36 @@
+# Attribution
+
+halfdot is a port, and so a derived work, of the project below. Its authors did the
+research that this emulator rests on.
+
+## The base
+
+- **Project:** Nestopia, as Nestopia JG, taken from its libretro port:
+  <https://github.com/libretro/nestopia>. Its README names Nestopia JG
+  (<https://gitlab.com/jgemu/nestopia>) as the upstream.
+- **Authors:** Martin Freij (2003-2008), the Nestopia UE contributors
+  (2008-2018) and Rupert Carmichael (2020-2026), as its README names them. Single
+  files name more authors. They are added here with what is ported from them.
+- **License:** GPL-2.0-or-later, so it can be part of a GPL-3.0-or-later work.
+  Read on 2026-11-28: the README ("GPL-2.0-or-later"), the header of
+  `source/core/NstPpu.cpp` ("either version 2 of the License, or (at your
+  option) any later version"), and a search of the start of each of the 623
+  source files in `source/core`, which all have license text. The libretro
+  front end (`libretro/`) and `nes_ntsc` (LGPL-2.1-or-later) are not ported.
+- **Commit:** `349bc90ce4963b73120104590b3d6d893c9df8ce` (2026-11-27)
+- **What is ported:** nothing yet. This names each part as it is ported.
+
+Its license is in `licenses/nestopia-COPYING`.
+
+## Others
+
+Used to test, and not part of halfdot:
+
+- **AccuracyCoin**, by Chris Siebert, MIT:
+  <https://github.com/100thCoin/AccuracyCoin>, commit
+  `fa5e13463e497626cc3c460662f9d56a08d75603`. An accuracy test program.
+- **The toolAssisted.run archive:**
+  <https://github.com/ToolAssisted-run/archive>, commit
+  `318e8baffb9cab9342017f27530894b75dee1be9`. Movies, CC BY 4.0, and CC BY 2.0
+  for those marked as imported. Each run's record names its authors. They are
+  credited wherever a movie's result is shown. No movie is copied here.

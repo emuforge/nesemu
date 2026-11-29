@@ -1,0 +1,15 @@
+# The documentation, published at emuforge.org/halfdot/.
+[book]
+title = "halfdot"
+description = "A Nintendo Entertainment System emulator core in Rust"
+language = "en"
+src = "docs"
+
+[build]
+build-dir = "target/site"
+create-missing = false
+
+[output.html]
+git-repository-url = "https://github.com/emuforge/halfdot"
+edit-url-template = "https://github.com/emuforge/halfdot/edit/main/{path}"
+site-url = "/halfdot/"

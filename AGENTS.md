@@ -1,0 +1,54 @@
+# halfdot: rules for agents and humans
+
+halfdot is a Nintendo Entertainment System emulator core in Rust, part of
+[emuforge](https://emuforge.org). Start from the
+[harness](https://github.com/emuforge/harness): it has the
+[spec](https://github.com/emuforge/harness/blob/main/guides/spec.md) every
+emulator meets, the
+[rules](https://github.com/emuforge/harness/blob/main/guides/rules.md), how an
+emulator is
+[ported](https://github.com/emuforge/harness/blob/main/guides/porting.md), and
+how it is tested with
+[movies](https://github.com/emuforge/harness/blob/main/guides/movies.md), and how
+[cores and front ends](https://github.com/emuforge/harness/blob/main/guides/frontends.md)
+work together. They all hold here. MUST, SHOULD and MAY are used as in RFC 2119.
+
+- `docs/status.md` says what works, `docs/features.md` which features there are,
+  and `ROADMAP.md` what comes next. Keep them true.
+- `ATTRIBUTION.md` names what this derives from. Nothing is ported before its
+  license was checked and it is there.
+
+## Code
+
+- Every crate has `#![forbid(unsafe_code)]`. A crate that cannot is named here,
+  with the reason, and each `unsafe` block says why it is sound.
+- `crates/halfdot-core` is a core that others build on, through emuforge's own
+  interface. libretro is a layer on top, and the core has no code for it or any
+  other front end. Front ends are thin, use the interface alone, and ours uses
+  nothing that others cannot. Its settings are data. A game
+  can be unloaded and another loaded, and several cores can run at once.
+- The core is deterministic. It reads no clock, random source, file or
+  environment variable.
+- Savestates have a version, and older ones are still read.
+- Emulate the hardware. Never recognise a game to treat it specially.
+- No guessed behavior: a comment says what it rests on (the base, a hardware
+  test, a document).
+- `//!` on every module and `///` on every public item. Comments say what is
+  true now, not how it came to be.
+
+## Tests
+
+- Named as a sentence that must be true. A fix has a test that fails without it.
+  No test is weakened to make a check pass.
+- A ported part is done when it agrees with the base: traces, hashes of the
+  picture, and movies. Test programs are in git only with a license that
+  allows it, which goes beside them.
+- A test that needs a person's own game passes, with a printed note, when it is
+  not there.
+
+## Working
+
+- `tools/check.sh` MUST pass before every push. Say which checks ran, and which
+  did not.
+- Documentation and comments describe what is there, without diaries.
+- No AI attribution lines in commits. No comparison with another project.
