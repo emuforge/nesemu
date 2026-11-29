@@ -26,11 +26,12 @@ its problems here, and not to them.
     in `console.rs`), from `source/core/NstPpu.cpp` and `NstPpu.hpp`;
   - the sound unit, for NTSC (`crates/nesemu-core/src/apu.rs`, `sound.rs` and
     `console.rs`), from `source/core/NstApu.cpp` and `NstApu.hpp`;
-  - the boards of mappers 1, 2, 3, 4, 7, 66, 118 and 206
+  - the boards of mappers 1, 2, 3, 4, 7, 9, 13, 34, 47, 66, 118, 119 and 206
     (`crates/nesemu-core/src/boards.rs`),
     from `NstBoardMmc1`, `NstBoardUxRom`, `NstBoardCxRom`, `NstBoardMmc3`,
     `NstBoardAcclaimMcAcc`, `NstBoardTxRom`, `NstBoardGxRom`,
-    `NstBoardNamcot34xx` and `NstBoardAxRom` in `source/core/board`, and
+    `NstBoardNamcot34xx`, `NstBoardMmc2`, `NstBoardMmc6`, `NstBoardBxRom`,
+    `NstBoardQj` and `NstBoardAxRom` in `source/core/board`, and
     `source/core/NstTimer.hpp`;
   - the colours (`crates/nesemu-core/src/palette.rs`), from
     `source/core/NstVideoRenderer.cpp`;

@@ -9,7 +9,7 @@ use forge_state::{StateIo, Stateful};
 use crate::{
     apu::Apu,
     board::{Board, Cartridge, LoadError, Nrom},
-    boards::{Axrom, Banked, Cnrom, Dxrom, Gxrom, Mmc1, Mmc3, Uxrom},
+    boards::{Axrom, Banked, Bnrom, Cnrom, Cprom, Dxrom, Gxrom, Mmc1, Mmc2, Mmc3, Uxrom},
     cpu::{Bus, CYCLE, Clock, Cpu, NEVER, Wires},
     ppu::{self, DOT, HEIGHT, LINE, Ppu, VBLANK_END, WIDTH, ctrl, mask, status},
 };
@@ -890,12 +890,22 @@ pub fn load(file: &[u8], ram_fill: u8) -> Result<Box<dyn Nes>, LoadError> {
         (1, _) => on(Banked::new(&c, Mmc1::NEW)?, ram_fill),
         (2, _) => on(Banked::new(&c, Uxrom)?, ram_fill),
         (3, _) => on(Banked::new(&c, Cnrom)?, ram_fill),
-        (4, 1) => return Err(LoadError::Chip("MMC6")),
+        (4, 1) => on(Banked::new(&c, Mmc3::MMC6)?, ram_fill),
         (4, 3) => on(Banked::new(&c, Mmc3::MC_ACC)?, ram_fill),
         (4, _) => on(Banked::new(&c, Mmc3::NEW)?, ram_fill),
         (7, _) => on(Banked::new(&c, Axrom)?, ram_fill),
+        (9, _) => on(Banked::new(&c, Mmc2::NEW)?, ram_fill),
+        (13, _) => {
+            // The old format cannot say that there are 16 KiB.
+            let c = Cartridge { pattern_ram: 0x4000, ..c };
+            on(Banked::new(&c, Cprom)?, ram_fill)
+        }
+        // With patterns, it is another board.
+        (34, _) if c.patterns.is_empty() => on(Banked::new(&c, Bnrom)?, ram_fill),
+        (47, _) => on(Banked::new(&c, Mmc3::QJ)?, ram_fill),
         (66, _) => on(Banked::new(&c, Gxrom)?, ram_fill),
         (118, _) => on(Banked::new(&c, Mmc3::TXSROM)?, ram_fill),
+        (119, _) => on(Banked::new(&c, Mmc3::TQROM)?, ram_fill),
         (206, _) => on(Banked::new(&c, Dxrom::NEW)?, ram_fill),
         (n, _) => return Err(LoadError::Mapper(n)),
     })
@@ -989,7 +999,11 @@ mod tests {
             0x60, 0x4c, 0x20, 0xe0,
         ];
         let file = |mapper: u8| {
-            let (banks, patterns) = if mapper == 0 { (2, 1) } else { (8, (mapper % 2) * 4) };
+            let (banks, patterns) = match mapper {
+                0 => (2, 1),
+                13 => (2, 0),
+                _ => (8, (mapper % 2) * 4),
+            };
             let mut file =
                 vec![b'N', b'E', b'S', 0x1a, banks, patterns, mapper << 4 | 2, mapper & 0xf0];
             file.resize(16, 0);
@@ -1002,7 +1016,9 @@ mod tests {
             file.extend((0..usize::from(patterns) * 0x2000).map(|i| ((i * 7) >> 3) as u8));
             file
         };
-        [0, 1, 2, 3, 4, 7, 66, 118, 206].map(|mapper| (mapper, file(mapper))).into()
+        [0, 1, 2, 3, 4, 7, 9, 13, 34, 47, 66, 118, 119, 206]
+            .map(|mapper| (mapper, file(mapper)))
+            .into()
     }
 
     #[test]
@@ -1109,23 +1125,42 @@ mod tests {
                 3 => add!(Banked::new(&c, Cnrom)),
                 4 => add!(Banked::new(&c, Mmc3::NEW)),
                 7 => add!(Banked::new(&c, Axrom)),
+                9 => add!(Banked::new(&c, Mmc2::NEW)),
+                13 => {
+                    let c = Cartridge { pattern_ram: 0x4000, ..c };
+                    add!(Banked::new(&c, Cprom));
+                }
+                34 => add!(Banked::new(&c, Bnrom)),
+                47 => add!(Banked::new(&c, Mmc3::QJ)),
+                119 => add!(Banked::new(&c, Mmc3::TQROM)),
                 66 => add!(Banked::new(&c, Gxrom)),
                 118 => add!(Banked::new(&c, Mmc3::TXSROM)),
                 _ => add!(Banked::new(&c, Dxrom::NEW)),
             }
         }
+        let (_, game) = games().into_iter().find(|game| game.0 == 4).unwrap();
+        let c = Cartridge::read(&game).unwrap();
+        let mut mmc6 = Console::new(Banked::new(&c, Mmc3::MMC6).unwrap(), 0);
+        shapes.push((4, shape(&mut |io| mmc6.state(io))));
         assert_eq!(shapes, RECORDED);
     }
 
-    const RECORDED: [(u8, u64); 9] = [
+    const RECORDED: [(u8, u64); 15] = [
         (0, 12574323497332282798),
         (1, 546414046220618680),
         (2, 17993804701814046358),
         (3, 1234394160802227416),
         (4, 15064261824593041950),
         (7, 1234394160802227416),
+        (9, 5188390622105709104),
+        (13, 12065023241978711024),
+        (34, 17993804701814046358),
+        (47, 10967090666424763311),
         (66, 17993804701814046358),
         (118, 15064261824593041950),
+        (119, 15064261824593041950),
         (206, 15469944073375530797),
+        // MMC6.
+        (4, 15331993536851595030),
     ];
 }

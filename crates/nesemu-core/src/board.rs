@@ -66,8 +66,6 @@ pub enum LoadError {
     TooShort,
     /// The cartridge's board is not emulated yet.
     Mapper(u16),
-    /// The cartridge has a chip that is a variant of one that works, and is not emulated yet.
-    Chip(&'static str),
     /// The cartridge has an amount of memory that its board cannot have.
     Size,
 }
@@ -78,7 +76,6 @@ impl fmt::Display for LoadError {
             Self::NotACartridge => write!(f, "This is not an NES game (it has no iNES header)."),
             Self::TooShort => write!(f, "This game's file is incomplete."),
             Self::Mapper(n) => write!(f, "This game's cartridge (mapper {n}) does not work yet."),
-            Self::Chip(name) => write!(f, "This game's cartridge ({name}) does not work yet."),
             Self::Size => write!(f, "This game's cartridge has an unexpected amount of memory."),
         }
     }
@@ -119,8 +116,13 @@ impl Cartridge {
             3 => "CNROM",
             4 => "MMC3",
             7 => "AxROM",
+            9 => "MMC2",
+            13 => "CPROM",
+            34 => "BNROM",
+            47 => "QJ",
             66 => "GxROM",
             118 => "TxSROM",
+            119 => "TQROM",
             206 => "DxROM",
             _ => "unknown",
         }
