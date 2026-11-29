@@ -90,6 +90,11 @@ impl<B: Board> Bus for Machine<B> {
     }
 
     fn run(&mut self, wires: &mut Wires) -> Clock {
+        // The PPU comes first, as in the base. The cycles that DMA takes below are for the next
+        // instruction to see: an interrupt in them is not one that this instruction has seen.
+        if B::WATCHES {
+            self.ppu.run_to(wires, &mut self.board, wires.now);
+        }
         // This is between instructions, so a first read that is due halts the next one's fetch.
         self.run_first_read(wires, wires.now, wires.pc);
         if self.apu.dmc_at + 2 * CYCLE < wires.now {
@@ -100,7 +105,6 @@ impl<B: Board> Bus for Machine<B> {
         }
         self.apu.run_abort(wires);
         if B::WATCHES {
-            self.ppu.run_to(wires, &mut self.board, wires.now);
             return wires.now + 1;
         }
         let next = self.apu.next();
@@ -995,6 +999,33 @@ mod tests {
             file
         };
         [0, 1, 2, 3, 4, 7].map(|mapper| (mapper, file(mapper))).into()
+    }
+
+    #[test]
+    fn a_board_that_watches_the_ppu_does_not_see_the_cycles_of_dma_too_soon() {
+        let (_, game) = games().into_iter().find(|game| game.0 == 4).unwrap();
+        let cartridge = Cartridge::read(&game).unwrap();
+        let mut console = Console::new(Banked::new(&cartridge, Mmc3::NEW).unwrap(), 0);
+        (0..3).for_each(|_| console.run_frame([0, 0]));
+        let Console { cpu, machine } = &mut console;
+        machine.ppu.begin_frame(&mut cpu.wires);
+        cpu.wires.now = VBLANK_END + 1000 * CYCLE;
+        // A byte is wanted once in eight bits.
+        for _ in 0..8 {
+            let before = cpu.wires.now;
+            machine.apu.dmc.byte = Some(0);
+            machine.apu.dmc.left = 2;
+            machine.apu.dmc_at = before - 3 * CYCLE;
+            machine.run(&mut cpu.wires);
+            if cpu.wires.now != before {
+                assert!(cpu.wires.now >= before + 3 * CYCLE);
+                let seen = machine.ppu.position();
+                assert!((before..before + CYCLE).contains(&seen), "{seen} is not {before}");
+                return;
+            }
+            cpu.wires.now += 100 * CYCLE;
+        }
+        panic!("there was no DMA");
     }
 
     #[test]

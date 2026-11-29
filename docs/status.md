@@ -15,8 +15,8 @@ in a standalone app. The base and its license are in `ATTRIBUTION.md`.
 - **Sound:** all five channels, at 48 kHz. No cartridge's own sound chip.
 - **Cartridges:** NROM, MMC1, UxROM, CNROM, MMC3 and AxROM. A game with MMC6 or
   MC-ACC, which are variants of MMC3, is refused with a message. Bus conflicts
-  are not emulated. With MMC3, memory differs from the base's in some
-  frames of some games, and the cause is not known yet.
+  are not emulated. The board is the one that the header names, even when the
+  header is wrong.
 - **Controllers:** two standard ones. There is no light gun, Power Pad or
   adapter for four players, so games that need one cannot be played.
 - **The app:** a `.nes` file or a `.zip` with one. The window, sound, files, log,
