@@ -8,6 +8,10 @@ cargo test --workspace
 tools/check.sh          # everything CI runs; before every push
 ```
 
+The menu is forge's. Until forge's commit with it is on GitHub, `forge-menu` is
+used by its path: forge has to be beside this repository, as `./harness sync`
+puts it. Before nesemu is pushed, that becomes forge's `rev`.
+
 On Linux, the app needs the development files of ALSA and udev (`libasound2-dev`
 and `libudev-dev` on Debian).
 

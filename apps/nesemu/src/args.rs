@@ -7,16 +7,16 @@ pub const USAGE: &str = "\
 usage: nesemu GAME [options]
 
   GAME                a game: a .nes file, or a .zip with one in it
-  --fullscreen        start in fullscreen
-  --volume N          0 to 100 (default 100)
+  --fullscreen        start in fullscreen, for this run
+  --volume N          0 to 100, for this run
   --data-dir DIR      where saves, screenshots and controls.txt are
   --frames N          end after N frames
   --version, --help
 
 Keys: arrows, X (A), Z (B), Enter (start), Backspace (select)
 Gamepad: D-pad or left stick, right button (A), bottom button (B), start, select
-controls.txt in the data folder changes them.
-  F1, Escape, guide   pause              F2, F4   save and load a state
+The menu changes them, and has all the settings.
+  F1, Escape, guide   the menu           F2, F4   save and load a state
   Tab (hold)          fast forward       F6, F7   choose the state's slot
   F11, Alt+Enter      fullscreen         F12      screenshot
 States are kept only until nesemu is closed. The game's own saves are kept.
@@ -26,7 +26,7 @@ States are kept only until nesemu is closed. The game's own saves are kept.
 pub struct Options {
     pub game: PathBuf,
     pub fullscreen: bool,
-    pub volume: u8,
+    pub volume: Option<u8>,
     pub data_dir: Option<PathBuf>,
     pub frames: Option<u64>,
 }
@@ -43,7 +43,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, String
     let mut o = Options {
         game: PathBuf::new(),
         fullscreen: false,
-        volume: 100,
+        volume: None,
         data_dir: None,
         frames: None,
     };
@@ -57,8 +57,8 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, String
             "--fullscreen" => o.fullscreen = true,
             "--data-dir" => o.data_dir = Some(value()?.into()),
             "--volume" => {
-                o.volume = number(&name, &value()?)?;
-                if o.volume > 100 {
+                o.volume = Some(number(&name, &value()?)?);
+                if o.volume > Some(100) {
                     return Err("--volume is from 0 to 100".into());
                 }
             }
@@ -90,7 +90,7 @@ mod tests {
         let Ok(Command::Run(o)) = run(&["--volume", "30", "a b.zip", "--fullscreen"]) else {
             panic!()
         };
-        assert_eq!((o.game, o.volume, o.fullscreen), ("a b.zip".into(), 30, true));
+        assert_eq!((o.game, o.volume, o.fullscreen), ("a b.zip".into(), Some(30), true));
     }
 
     #[test]

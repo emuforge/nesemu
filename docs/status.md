@@ -15,15 +15,19 @@ in a standalone app. The base and its license are in `ATTRIBUTION.md`.
 - **Sound:** all five channels, at 48 kHz. No cartridge's own sound chip.
 - **Cartridges:** NROM, MMC1, UxROM, CNROM, MMC3 and AxROM. A game with MMC6 or
   MC-ACC, which are variants of MMC3, is refused with a message. Bus conflicts
-  are not emulated. MMC3's interrupts can differ from the base's for single
-  frames, for a reason that is not known yet.
+  are not emulated. With MMC3, memory differs from the base's in some
+  frames of some games, and the cause is not known yet.
 - **Controllers:** two standard ones. There is no light gun, Power Pad or
   adapter for four players, so games that need one cannot be played.
 - **The app:** a `.nes` file or a `.zip` with one, a window and fullscreen, sound,
-  gamepads and the keyboard, pause, fast forward and screenshots. `controls.txt`
-  changes the controls. The battery's saves are kept on disk. **Savestates are
-  only in memory, and are lost when the app is closed.** There is no menu, rewind
-  or frame rate display. It was only run on Linux with Wayland.
+  gamepads and the keyboard, fast forward and screenshots. The menu is forge's
+  (`forge-menu`): F1, Escape or a gamepad's guide button opens it and pauses the
+  game. It has the settings, which are kept, the savestates with their pictures,
+  every button of the controller on a gamepad and the keyboard, reset and quit.
+  The battery's saves are kept on disk. **Savestates are only in memory, and are
+  lost when the app is closed.** There is no rewind or VSync setting. It was run
+  on Linux, with Wayland and with X11. The guide button was not tried on a real
+  gamepad.
 - **Not started:** every other mapper, PAL and Dendy, the reset button, and the
   shared interface for cores.
 
@@ -36,11 +40,11 @@ and what is missing here. Take a row out when a test shows that it is kept.
 |---|---|
 | 1. The interface | all of it: it comes with this core |
 | 2. One binary | there is only a standalone app, and the wrapping is not there yet |
-| 3. Stands alone, steps aside | the app has no menu, and is the only mode |
-| 4. Button mapping | the app has a `controls.txt` of its own, for all games and gamepads alike. There is no shared mapping or menu for it |
-| 5. The base and settings | most of the base (`docs/features.md`), and there is no list of settings |
+| 3. Stands alone, steps aside | the app is the only mode |
+| 4. Button mapping | the menu can change every button, but the mapping is the app's own (`controls.txt`), and is the same for all games, gamepads and players |
+| 5. The base and settings | parts of the base (`docs/features.md`). The list of settings is the app's, and no front end can read it |
 | 6. What the player has | savestates are only in memory, and have no format |
-| 8. Pure and lean | it contains no extras, but its speed has not been measured, and there is no standard or command for it |
+| 8. Pure and lean | it contains no extras. There is no speed standard, and no command that measures it. There is no fast picture code |
 | 9. Proof | no lab or public record, and the accuracy run is not in CI |
 
 Commandments 7 and 10 are followed so far, and have to stay so.

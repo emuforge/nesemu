@@ -129,6 +129,11 @@ impl Audio {
         self.resampler.run(samples, step, |sample| ring.put((sample * volume) as i16));
     }
 
+    /// Sets the volume, from 0 to 100.
+    pub fn set_volume(&mut self, volume: u8) {
+        self.volume = f64::from(volume) / 100.0;
+    }
+
     /// Stops or goes on, so that a paused game does not keep the device busy.
     pub fn pause(&self, paused: bool) {
         // A device that cannot pause plays silence.

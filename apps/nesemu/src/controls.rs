@@ -3,6 +3,7 @@
 //! A gamepad's buttons have names by position, as in emuforge's button mapping. This file is for
 //! nesemu alone until the shared mapping is there.
 
+use forge_menu::{Control, nav};
 use gilrs::{Axis, Button, Gamepad};
 use winit::keyboard::KeyCode;
 
@@ -48,7 +49,7 @@ const STICK: f32 = 0.5;
 /// What `controls.txt` has at first.
 pub const DEFAULTS: &str = "\
 # nesemu's controls, version 1. A button can have several, with spaces between them.
-# Delete this file to get the defaults back.
+# The menu changes this file. Delete it to get the defaults back.
 #
 # Gamepad buttons, by where they are: south (Xbox A, PlayStation cross), east, west, north, up,
 # down, left, right, l1, r1, l2, r2, l3, r3, start, select, or none.
@@ -111,6 +112,49 @@ impl Controls {
         Ok(())
     }
 
+    /// The controls as a file, with the same explanations as the defaults.
+    pub fn write(&self) -> String {
+        let mut text = String::new();
+        for line in DEFAULTS.lines() {
+            let button = |kind: &str| {
+                let name = line.strip_prefix(kind)?.split_once(" =")?.0;
+                NAMES.iter().position(|n| *n == name)
+            };
+            if let Some(i) = button("pad ") {
+                text += &format!("pad {} = {}\n", NAMES[i], names(&PAD, &self.pad[i]));
+            } else if let Some(i) = button("key ") {
+                text += &format!("key {} = {}\n", NAMES[i], names(KEYS, &self.keys[i]));
+            } else {
+                text += line;
+                text.push('\n');
+            }
+        }
+        text
+    }
+
+    /// What the menu shows.
+    pub fn shown(&self) -> Vec<Control> {
+        let shown = |i: usize| Control {
+            name: match NAMES[i] {
+                short @ ("a" | "b") => short.to_uppercase(),
+                name => name[..1].to_uppercase() + &name[1..],
+            },
+            is: [names(&PAD, &self.pad[i]), names(KEYS, &self.keys[i])],
+        };
+        (0..8).map(shown).collect()
+    }
+
+    /// Makes a gamepad's button this one of the console's, if it can be chosen.
+    pub fn set_pad(&mut self, button: usize, to: Button) -> bool {
+        let known = to != Button::Unknown && PAD.iter().any(|(_, b)| *b == to);
+        known && replace(&mut self.pad, button, to)
+    }
+
+    /// Makes a key this one of the console's buttons, if it can be chosen.
+    pub fn set_key(&mut self, button: usize, to: KeyCode) -> bool {
+        KEYS.iter().any(|(_, k)| *k == to) && replace(&mut self.keys, button, to)
+    }
+
     /// The console's buttons that this key is.
     pub fn key(&self, key: KeyCode) -> u8 {
         bits(|i| self.keys[i].contains(&key))
@@ -128,6 +172,47 @@ impl Controls {
                 || i >= 4 && stick[i - 4]
         })
     }
+}
+
+/// What is held on a gamepad, for the menu. It is by position, whatever the controls are.
+pub fn gamepad_nav(pad: &Gamepad<'_>) -> u8 {
+    let (x, y) = (pad.value(Axis::LeftStickX), pad.value(Axis::LeftStickY));
+    // A stick points one way at a time, so that it does not change a value and the row.
+    let (up_down, left_right) = (y.abs() >= x.abs(), x.abs() > y.abs());
+    let held = [
+        (nav::UP, Button::DPadUp, up_down && y > STICK),
+        (nav::DOWN, Button::DPadDown, up_down && y < -STICK),
+        (nav::LEFT, Button::DPadLeft, left_right && x < -STICK),
+        (nav::RIGHT, Button::DPadRight, left_right && x > STICK),
+        (nav::SELECT, Button::South, false),
+        (nav::BACK, Button::East, false),
+        (nav::SAVE, Button::West, false),
+        (nav::CLOSE, Button::Start, false),
+    ];
+    held.into_iter()
+        .filter(|&(_, button, stick)| stick || pad.is_pressed(button))
+        .fold(0, |all, (bit, ..)| all | bit)
+}
+
+/// Gives a button something new. What else had it gets what this one had, if it would have
+/// nothing left, so that every button can still be pressed.
+fn replace<T: Copy + PartialEq>(all: &mut [Vec<T>; 8], button: usize, to: T) -> bool {
+    let old = std::mem::replace(&mut all[button], vec![to]);
+    for (i, other) in all.iter_mut().enumerate() {
+        if i != button && other.contains(&to) {
+            other.retain(|b| *b != to);
+            if other.is_empty() {
+                other.clone_from(&old);
+                other.retain(|b| *b != to);
+            }
+        }
+    }
+    true
+}
+
+fn names<T: PartialEq>(all: &[(&str, T)], values: &[T]) -> String {
+    let name = |v: &T| all.iter().find(|(_, known)| known == v).map(|(name, _)| *name);
+    values.iter().filter_map(name).collect::<Vec<_>>().join(" ")
 }
 
 fn bits(on: impl Fn(usize) -> bool) -> u8 {
@@ -166,6 +251,28 @@ mod tests {
         assert_eq!(controls.held(|b| b == Button::East, (0.0, 0.0)), 0);
         assert_eq!((controls.key(KeyCode::Space), controls.key(KeyCode::Enter)), (8, 0));
         assert_eq!(controls.key(KeyCode::ArrowUp), 0x10);
+    }
+
+    #[test]
+    fn controls_are_the_same_after_they_are_written_and_read() {
+        let mut controls = Controls::read("").unwrap();
+        assert_eq!(controls.write(), DEFAULTS);
+        assert!(controls.set_pad(0, Button::West) && controls.set_key(3, KeyCode::Space));
+        assert_eq!(Controls::read(&controls.write()).unwrap(), controls);
+        assert_eq!(controls.shown()[0].is, ["west", "KeyX"]);
+    }
+
+    #[test]
+    fn two_buttons_that_trade_places_can_both_still_be_pressed() {
+        let mut controls = Controls::read("").unwrap();
+        assert!(controls.set_pad(0, Button::South));
+        assert_eq!(
+            (&controls.pad[0], &controls.pad[1]),
+            (&vec![Button::South], &vec![Button::East])
+        );
+        assert!(controls.set_key(0, KeyCode::Enter), "start still has the other Enter");
+        assert_eq!(controls.keys[3], [KeyCode::NumpadEnter]);
+        assert!(!controls.set_key(0, KeyCode::F1) && !controls.set_pad(0, Button::Mode));
     }
 
     #[test]
