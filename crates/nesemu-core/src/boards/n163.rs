@@ -7,6 +7,7 @@ use super::Memory;
 use super::counters::Cycles;
 use crate::board::{Board, Cartridge, LoadError};
 use crate::cpu::{Clock, IrqSource, Wires};
+use crate::region::Region;
 use crate::sound::{Blocker, RATE, Timing};
 use forge_state::{StateIo, Stateful};
 
@@ -15,8 +16,12 @@ const CONSOLES: u8 = 0xe0;
 
 /// How far a sample goes, where a channel's turn is `1 << 20`. A channel has one each 15 cycles
 /// of the processor. The two bits more are those that a phase has more than the chip's.
-const fn step(pal: bool) -> u32 {
-    let [clock, divider] = if pal { [212_813_700, 16 * 8] } else { [236_250_000, 12 * 11] };
+const fn step(region: Region) -> u32 {
+    let [clock, divider] = match region {
+        Region::Ntsc => [236_250_000, 12 * 11],
+        Region::Pal => [212_813_700, 16 * 8],
+        Region::Dendy => [212_813_700, 15 * 8],
+    };
     ((clock << 22) / (RATE as u64 * 15 * divider)) as u32
 }
 
@@ -58,10 +63,10 @@ fn wave_length(register: u8) -> u32 {
 }
 
 impl Waves {
-    fn new(pal: bool) -> Self {
+    fn new(region: Region) -> Self {
         Self {
-            timing: Timing::of(pal),
-            step: step(pal),
+            timing: Timing::of(region),
+            step: step(region),
             memory: [0; 0x80],
             address: 0,
             steps: true,
@@ -145,9 +150,16 @@ pub struct N163 {
 impl N163 {
     /// The board with this in it, as it is when it is turned on.
     pub fn new(cartridge: &Cartridge) -> Result<Self, LoadError> {
-        let memory = Memory::new(cartridge)?;
+        let mut memory = Memory::new(cartridge)?;
+        memory.start_side_by_side();
         let names = memory.name_banks.map(|bank| CONSOLES | bank & 1);
-        Ok(Self { memory, names, count: 0, cycles: Cycles::ON, waves: Waves::new(cartridge.pal) })
+        Ok(Self {
+            memory,
+            names,
+            count: 0,
+            cycles: Cycles::ON,
+            waves: Waves::new(cartridge.region),
+        })
     }
 
     /// Where an address is in the patterns, if this name table is there.
@@ -268,7 +280,7 @@ impl Board for N163 {
     fn reset(&mut self) {
         self.cycles = Cycles::ON;
         let Waves { timing, step, memory, off, .. } = self.waves;
-        self.waves = Waves { timing, step, memory, off, ..Waves::new(false) };
+        self.waves = Waves { timing, step, memory, off, ..Waves::new(Region::Ntsc) };
     }
     fn state(&mut self, io: &mut StateIo) {
         self.memory.state(io);
@@ -363,5 +375,13 @@ mod tests {
         assert!((92..=94).contains(&rises), "{rises} in a tenth of a second");
         let off = samples.iter().all(|&s| s == 0);
         assert!(!off);
+    }
+
+    #[test]
+    fn its_name_tables_are_the_consoles_side_by_side_at_first() {
+        for side_by_side in [false, true] {
+            let c = Cartridge { side_by_side, ..cartridge(16, 256) };
+            assert_eq!(N163::new(&c).unwrap().names, [0xe0, 0xe1, 0xe0, 0xe1]);
+        }
     }
 }

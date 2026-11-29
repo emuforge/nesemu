@@ -89,6 +89,9 @@ impl Fme7 {
 impl Mapper for Fme7 {
     const COUNTS: bool = true;
 
+    fn power_on(&mut self, memory: &mut Memory) {
+        memory.start_side_by_side();
+    }
     fn before_write(&self, _now: Clock, address: u16, _data: u8) -> Option<Clock> {
         match (address, self.command & 15) {
             (0xa000..0xc000, 0..8) => Some(0),
@@ -366,6 +369,9 @@ impl H3001 {
 impl Mapper for H3001 {
     const COUNTS: bool = true;
 
+    fn power_on(&mut self, memory: &mut Memory) {
+        memory.start_side_by_side();
+    }
     fn before_write(&self, _now: Clock, address: u16, _data: u8) -> Option<Clock> {
         match address {
             0x9001 => Some(1),

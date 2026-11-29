@@ -10,6 +10,7 @@ use crate::board::{Board, Cartridge, LoadError, NAMES_AT_POWER_ON};
 use crate::cpu::{Clock, IrqSource, Wires};
 use forge_state::{StateIo, Stateful};
 
+pub mod any;
 pub mod bandai;
 pub mod banks;
 pub mod counters;
@@ -93,6 +94,16 @@ impl Memory {
         memory.map_program(2, 2, usize::MAX);
         memory.map_patterns(0, 8, 0);
         Ok(memory)
+    }
+
+    /// Puts the name tables side by side at power-on, for a board that chooses how they are
+    /// arranged. What a header says of them means nothing then, and what the hardware starts with
+    /// is not known. This is what the base does when nothing else says it: Juvei Quest reads one
+    /// that it has not cleared if they are the other way around.
+    fn start_side_by_side(&mut self) {
+        if !self.four_screens {
+            self.name_banks = VERTICAL;
+        }
     }
 
     /// Shows a bank of this many 8 KiB, from this 8 KiB after `$8000` on.
@@ -495,9 +506,7 @@ impl Mapper for Mmc2 {
 
     fn power_on(&mut self, memory: &mut Memory) {
         memory.map_program(0, 4, usize::MAX);
-        if self.mmc4 {
-            memory.name_banks = VERTICAL;
-        }
+        memory.start_side_by_side();
     }
     fn before_write(&self, _now: Clock, address: u16, _data: u8) -> Option<Clock> {
         match address {
@@ -898,9 +907,10 @@ impl Mapper for Mmc3 {
         match self.kind {
             Kind::Tqrom => memory.add_pattern_ram(0x2000),
             Kind::Mmc6 => memory.work = vec![0; 0x400].into(),
-            Kind::Zz => memory.name_banks = VERTICAL,
             _ => {}
         }
+        memory.start_side_by_side();
+        // TxSROM has its name tables from its banks of patterns.
         self.update(memory);
     }
     fn read(&mut self, memory: &mut Memory, _wires: &mut Wires, address: u16) -> Option<u8> {
@@ -1020,8 +1030,7 @@ mod tests {
             work: 0x2000,
             battery: true,
             device: 0,
-            pal: false,
-            dendy: false,
+            region: crate::region::Region::Ntsc,
         }
     }
 
@@ -1164,6 +1173,26 @@ mod tests {
         {
             board.write(&mut wires(), 0x6000, game);
             assert_eq!((programs(&mut board), board.pattern(0x400)), (program, pattern), "{game}");
+        }
+    }
+
+    #[test]
+    fn a_board_that_chooses_its_name_tables_starts_with_them_side_by_side() {
+        fn names<M: Mapper>(mapper: M, side_by_side: bool, four_screens: bool) -> Names {
+            let c = Cartridge { side_by_side, four_screens, ..cartridge(16, 16) };
+            Banked::new(&c, mapper).unwrap().memory.name_banks
+        }
+        for side_by_side in [false, true] {
+            for chip in [Mmc3::NEW, Mmc3::MC_ACC, Mmc3::MMC6, Mmc3::TQROM, Mmc3::QJ, Mmc3::ZZ] {
+                assert_eq!(names(chip, side_by_side, false), VERTICAL, "{:?}", chip.kind);
+                assert_eq!(names(chip, side_by_side, true), [0, 1, 2, 3], "{:?}", chip.kind);
+            }
+            assert_eq!(names(Mmc2::NEW, side_by_side, false), VERTICAL);
+            assert_eq!(names(counters::Fme7::NEW, side_by_side, false), VERTICAL);
+            assert_eq!(names(counters::H3001::NEW, side_by_side, false), VERTICAL);
+            // A board whose name tables are wired has what its header says.
+            let wired = if side_by_side { VERTICAL } else { HORIZONTAL };
+            assert_eq!(names(Gxrom, side_by_side, false), wired);
         }
     }
 

@@ -15,6 +15,7 @@ pub mod cpu;
 pub mod input;
 pub mod palette;
 pub mod ppu;
+pub mod region;
 pub mod sound;
 
 /// What has to be the same for two runs to be the same.

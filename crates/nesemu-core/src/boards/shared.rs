@@ -1,5 +1,5 @@
 //! Boards that few games have share the code of the console, so that it is not made again for
-//! each of them, and then for PAL too: that makes a build slow, and the app large.
+//! each of them, and then for PAL and Dendy too: that makes a build slow, and the app large.
 //!
 //! What they do is called through a pointer. A program writes to registers rarely, and for a board
 //! that counts cycles it costs little. At each of the PPU's addresses it costs more, so a board

@@ -29,9 +29,8 @@ as in No-Intro's sets.
 - To add a release, add its line, with the first 8 digits of the SHA-1 at the
   release's end. Check that it was licensed and sold at retail. A title's id never
   changes once it is published.
-- A game that its header says is for PAL consoles alone runs as on one. One that is
-  only for Dendy consoles is not run, as they are not emulated yet: at another
-  console's speed, a result would say little.
+- A game whose NES 2.0 header says that it is for PAL or Dendy consoles alone runs
+  as on one. Any other game runs as on an NTSC console.
 - A game that only ever shows one colour has its last frame as its picture. That is
   no scene, and its result still says that it showed nothing.
 

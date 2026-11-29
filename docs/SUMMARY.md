@@ -22,7 +22,7 @@
 - [The processor](hw/cpu.md)
 - [The picture](hw/ppu.md)
 - [Sound](hw/apu.md)
-- [NTSC and PAL](hw/regions.md)
+- [NTSC, PAL and Dendy](hw/regions.md)
 - [Game files and headers](hw/files.md)
 - [Controllers and other devices](hw/input.md)
 - [Cartridges by mapper](hw/mappers.md)

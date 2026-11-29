@@ -78,12 +78,13 @@ console, or with damage in it is refused, and the game goes on as it was.
 On Linux, all of this is in `~/.local/share/nesemu`. Use `--data-dir` for another
 folder.
 
-## NTSC and PAL
+## NTSC, PAL and Dendy
 
-A game runs on a PAL console when its NES 2.0 header says that it is for PAL alone.
+A game runs on a PAL console when its NES 2.0 header says that it is for PAL alone,
+and on a Dendy when it says that.
 It then has 50 frames a second instead of 60. Any other game runs on an NTSC
 console, and **so does a PAL game with an old header: it plays about a fifth too
-fast**. No setting changes that yet. [NTSC and PAL](hw/regions.md) has the details.
+fast**. No setting changes that yet. [NTSC, PAL and Dendy](hw/regions.md) has the details.
 
 ## When something is wrong
 

@@ -5,6 +5,7 @@
 //! memory, so it is with the console.
 
 use crate::cpu::{Clock, IrqSource, NEVER, Wires};
+use crate::region::Region;
 use crate::sound::Sound;
 use forge_state::{StateIo, Stateful};
 
@@ -28,6 +29,8 @@ static NTSC: Timing = Timing {
     steps: [[7458, 7456, 7458, 7458], [7458, 7456, 7458, 7458 + 7452]],
     rates: [428, 380, 340, 320, 286, 254, 226, 214, 190, 160, 142, 128, 106, 84, 72, 54],
 };
+/// A Dendy counts as NTSC does, in its own longer cycles.
+static DENDY: Timing = Timing { cycle: 15, ..NTSC };
 static PAL: Timing = Timing {
     cycle: 16,
     frame_irq: 33254,
@@ -107,7 +110,8 @@ pub struct Dmc {
 /// The sound unit.
 #[derive(Clone, Debug)]
 pub struct Apu {
-    /// It is the console's, and never changes.
+    /// These are the console's, and never change.
+    region: Region,
     timing: &'static Timing,
     ctrl: u8,
     step_at: Clock,
@@ -130,9 +134,14 @@ pub struct Apu {
 
 impl Apu {
     /// A sound unit that was just turned on.
-    pub fn new(pal: bool) -> Self {
-        let timing = if pal { &PAL } else { &NTSC };
+    pub fn new(region: Region) -> Self {
+        let timing = match region {
+            Region::Ntsc => &NTSC,
+            Region::Pal => &PAL,
+            Region::Dendy => &DENDY,
+        };
         Self {
+            region,
             timing,
             ctrl: 0,
             step_at: timing.frame_irq * timing.cycle,
@@ -142,7 +151,7 @@ impl Apu {
             irq_shown_until: 0,
             phantom_until: 0,
             lengths: [Length::default(); 4],
-            sound: Sound::new(pal),
+            sound: Sound::new(region),
             dmc_at: timing.rates[0] * timing.cycle,
             dmc: Dmc {
                 ctrl: 0,
@@ -168,7 +177,7 @@ impl Apu {
         let ctrl = self.ctrl;
         let mut sound = self.sound.clone();
         sound.reset();
-        *self = Self { ctrl, sound, ..Self::new(std::ptr::eq(self.timing, &raw const PAL)) };
+        *self = Self { ctrl, sound, ..Self::new(self.region) };
         if ctrl != 0 {
             self.irq_at = NEVER;
         }

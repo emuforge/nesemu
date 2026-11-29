@@ -5,7 +5,7 @@ next.
 
 ## What works
 
-- **The console:** NTSC and PAL, with all instructions, a picture that is drawn dot
+- **The console:** NTSC, PAL and Dendy, with all instructions, a picture that is drawn dot
   by dot, and all five channels of sound. All 147 tests of AccuracyCoin (commit
   `fa5e1346`) pass, as on the base. They are for NTSC and mapper 0.
 - **Games:** [68 mappers](hw/mappers.md), which are all that the lab's list of
@@ -32,7 +32,6 @@ emuforge.org. **A game that started there was not played by anybody.**
 | Sound of VRC7, MMC5 and 5B, and Jaleco's speech | [a few, and their other sound is there](hw/apu.md#cartridges-with-sound) |
 | Famicom devices, such as paddles, mats, keyboards and the tablet | [those made for them](hw/input.md#what-is-not-emulated) |
 | A barcode reader (Datach), and a microphone (Karaoke Studio) | their games start |
-| Dendy consoles | games for Dendy alone, which the lab does not run |
 | A setting for the region | PAL games with an old header, which run too fast |
 | A list of wrong headers | [a few games](hw/files.md#when-the-header-is-wrong) |
 | Mapper 185 without a submapper | files in the old format |

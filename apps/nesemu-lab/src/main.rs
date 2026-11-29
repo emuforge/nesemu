@@ -17,7 +17,6 @@ use forge_lab::batch::{self, Found};
 use forge_lab::data;
 use forge_lab::queue::{self, Ended};
 use forge_lab::report::{Outcome, signature};
-use nesemu_core::board::Cartridge;
 
 use record::{COMMIT, Record};
 
@@ -121,9 +120,6 @@ fn known(
     let game = list.get(&*sha1).ok_or("not in games.tsv")?;
     if data::is_blocked(SYSTEM, game.id) {
         return Err("not run by any lab (forge's data::BLOCKED)");
-    }
-    if Cartridge::read(&data).is_ok_and(|c| c.dendy) {
-        return Err("only for Dendy, which is not emulated yet");
     }
     Ok((data, Record::new(game)))
 }

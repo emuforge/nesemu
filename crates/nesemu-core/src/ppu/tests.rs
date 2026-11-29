@@ -1,4 +1,5 @@
 use super::*;
+use crate::board::Abroad;
 use crate::cpu::{CYCLE, Cpu};
 
 /// Pattern memory whose tile 1 is solid, and name tables that can be written.
@@ -214,4 +215,35 @@ fn stopping_anywhere_gives_the_same_picture() {
         assert!(draw(&|_| stops * DOT) == whole, "every {stops} dots");
     }
     assert!(draw(&|at| DOT * (1 + at / DOT * 7 % 19)) == whole, "uneven stops");
+}
+
+/// How many lines after the picture's end vertical blanking begins.
+fn lines_until_blanking<B: Board>(mut board: B) -> Clock {
+    let mut wires = Cpu::new(Box::new([0; 0x800]), B::REGION.frame(), [B::CYCLE, B::DOT]).wires;
+    let mut ppu = Ppu::new();
+    // The first frame after power-on is another one.
+    ppu.begin_frame(&mut wires);
+    ppu.end_frame(&mut wires, &mut board);
+    ppu.begin_frame(&mut wires);
+    // The flag is still there from the frame before, until the line before the picture.
+    let (mut ended, mut drawn) = (None, false);
+    for line in 1..=B::REGION.lines() {
+        ppu.run_to(&mut wires, &mut board, line * LINE * B::DOT);
+        drawn |= (0..VBLANK).contains(&ppu.line);
+        if drawn && ppu.line == VBLANK {
+            let ended = *ended.get_or_insert(line);
+            if ppu.status & (status::VBLANK | status::VBLANK_NEXT) != 0 {
+                return line - ended;
+            }
+        }
+    }
+    panic!("vertical blanking never began")
+}
+
+#[test]
+fn a_dendy_waits_50_lines_more_before_vertical_blanking() {
+    let board = || Plain { names: [0; 0x1000], changes: 0 };
+    assert_eq!(lines_until_blanking(board()), 1);
+    assert_eq!(lines_until_blanking(Abroad::<_, false>(board())), 1, "PAL");
+    assert_eq!(lines_until_blanking(Abroad::<_, true>(board())), 51, "Dendy");
 }

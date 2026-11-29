@@ -1,6 +1,6 @@
 # The picture
 
-The PPU (2C02, or 2C07 on PAL) draws 256 by 240 dots. `ppu.rs` is ported from
+The PPU (2C02, or 2C07 on PAL, and a copy on a Dendy) draws 256 by 240 dots. `ppu.rs` is ported from
 Nestopia, and works one dot at a time. **There is no fast version yet.** One has to
 agree with this one.
 
@@ -10,7 +10,7 @@ agree with this one.
   them. Cartridges can see those addresses.
 - Choosing the sprites of each line, with the limit of eight and the chip's faults in
   its overflow flag. On the line before the first, only the low eight bits of its
-  number are compared: that makes it line 5, or 55 on PAL.
+  number are compared: that makes it line 5, or 55 on PAL and Dendy.
 - Registers that stay deaf for a while after the console is turned on.
 - What happens when a register is read or written while the picture is drawn, and
   the race between reading `$2002` and the start of vertical blanking.
@@ -31,8 +31,9 @@ are there twice. A cartridge decides how:
 
 Some boards change this, and some can have name tables in their own patterns or
 memory ([mappers](mappers.md)). **If a header has the two ways mixed up, the picture
-is wrong.** nesemu follows the header, unless the board starts with an arrangement of
-its own.
+is wrong.** nesemu follows the header, unless the board chooses the arrangement. Those
+boards start side by side, unless they have four screens or start with something
+else. *Juvei Quest* reads a table that it has not cleared if they do not.
 
 ## Colours
 

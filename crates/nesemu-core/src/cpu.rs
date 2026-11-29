@@ -8,6 +8,8 @@
 //! Unlike the base, the bus is a type parameter. An access is then a direct call that can be
 //! inlined, where the base looks up a function for each address.
 
+use crate::region::Region;
+
 /// A moment, or a length of time, in master clocks since the frame began.
 pub type Clock = u32;
 
@@ -92,9 +94,10 @@ impl Wires {
         self.wake_at(clocks);
     }
 
-    /// Whether this is a PAL console.
-    pub fn is_pal(&self) -> bool {
-        self.dot == 5
+    /// The kind of console that this is.
+    pub fn region(&self) -> Region {
+        let is_this = |region: &Region| region.cycle() == self.cycle;
+        Region::ALL.into_iter().find(is_this).unwrap_or_default()
     }
 
     /// How long after an interrupt is asked for the processor can see it.

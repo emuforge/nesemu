@@ -18,7 +18,7 @@ differently.
 | counts cycles | it can interrupt after a number of the processor's cycles |
 | counts lines | it can interrupt after a number of lines, which it sees by the PPU's addresses |
 | bus conflict | the ROM answers a write too, so only bits that both have set arrive |
-| own name tables | it starts with name tables of its own, whatever the header says |
+| own name tables | it starts with name tables of its own, whatever the header says. MMC2, MMC3 and its relatives, Namco 163, H3001 and FME-7 do too: side by side, or four screens if the header says so. TxSROM takes its own from its banks of patterns |
 
 ## Mappers 0 to 19
 

@@ -22,14 +22,16 @@ Inside the core:
 | `ppu.rs`, `palette.rs` | the picture, and its colours |
 | `apu.rs`, `sound.rs` | the sound unit as a program sees it, and what is heard |
 | `console.rs` | what is at each address, DMA, frames, loading a game and savestates |
-| `board.rs` | headers, the `Board` trait, NROM and PAL |
+| `board.rs` | headers, the `Board` trait, NROM, and PAL and Dendy consoles |
+| `region.rs` | the numbers of each kind of console |
 | `boards.rs`, `boards/` | all other boards |
 | `input.rs` | what can be plugged in |
 
 ## Time
 
 Time is counted in **master clocks since the frame began**. On NTSC a cycle of the
-processor is 12 of them and a dot of the picture is 4. On PAL they are 16 and 5.
+processor is 12 of them and a dot of the picture is 4. On PAL they are 16 and
+5, and on a Dendy 15 and 5.
 
 **The processor goes first, and the rest catches up.** The PPU stands still until
 something could see it: a read or write of its registers, a change of the banks that
@@ -60,8 +62,8 @@ more than that, and are a `Board` themselves.
 
 ### Which boards share code
 
-A copy of the whole console for each board, and another for PAL, makes the app large
-and its build slow. **So boards that few games have share code** (`boards/shared.rs`),
+A copy of the whole console for each board, and others for PAL and Dendy, makes the app
+large and its build slow. **So boards that few games have share code** (`boards/shared.rs`),
 and are called through a pointer. There is one copy for those that count cycles, and
 one for those that do not. These have their own:
 
@@ -74,12 +76,18 @@ one for those that do not. These have their own:
 A mapper that watches the PPU or has `READS` cannot be shared: that does not
 compile. **Measure before you share another one, or give one code of its own.**
 
-### PAL
+### PAL and Dendy
 
-`Pal<B>` puts any board in a PAL console. `CYCLE` and `DOT` are then PAL's when the
-code is compiled, so an NTSC game never has to ask which console it is in. Code that
-all boards share, such as a counter of cycles, reads them from `Wires` instead.
-Sound takes its tables when the console is made.
+`Abroad<B, DENDY>` puts any board in a PAL console, or in a Dendy. `CYCLE` and `DOT`
+are that console's when the code is compiled, so an NTSC game never has to ask which
+console it is in. Code that all boards share, such as a counter of cycles, reads
+them from `Wires` instead. Sound takes its tables when the console is made.
+
+**A third console for each board made the build of the core's tests 152 seconds
+long.** On a Dendy, all boards are behind a pointer (`boards/any.rs`), in four types:
+one for each kind of need that boards have (`WATCHES`, `COUNTS`, `SEES_PPU`). The
+build then took 106 seconds. In two games, a Dendy was 17% and 20% slower than NTSC,
+and still ran more than 1,000 frames a second.
 
 ## Pictures and sound
 

@@ -2,18 +2,19 @@
 
 use crate::cpu::{Clock, Wires};
 use crate::ppu::View;
+use crate::region::Region;
 use forge_state::StateIo;
 use std::fmt;
 
 /// A cartridge's board. It is a type parameter of the console, so that each board gets code of
 /// its own with direct calls.
 pub trait Board: Clone + Send + 'static {
-    /// Whether it is in a PAL console. [`Pal`] makes it so.
-    const PAL: bool = false;
+    /// The kind of console that it is in. [`Abroad`] changes it.
+    const REGION: Region = Region::Ntsc;
     /// How long a cycle of the processor is, in master clocks.
-    const CYCLE: Clock = if Self::PAL { 16 } else { 12 };
+    const CYCLE: Clock = Self::REGION.cycle();
     /// How long a dot is, in master clocks.
-    const DOT: Clock = if Self::PAL { 5 } else { 4 };
+    const DOT: Clock = Self::REGION.dot();
     /// Whether the PPU has to keep up with each instruction, as the board watches its addresses.
     const WATCHES: bool = false;
     /// Whether the board counts the processor's cycles, and so has to see each instruction's end.
@@ -134,10 +135,9 @@ pub struct Cartridge {
     pub battery: bool,
     /// The number of what players use, if the header says so.
     pub device: u8,
-    /// Whether the header says that it is for PAL consoles alone.
-    pub pal: bool,
-    /// Whether the header says that it is for Dendy consoles alone, which are not emulated.
-    pub dendy: bool,
+    /// The kind of console that the header says it is for. For both NTSC and PAL, or with the
+    /// old format, it is NTSC.
+    pub region: Region,
 }
 
 /// How large a ROM is, by its byte of the header and four more bits. They are its number of
@@ -264,8 +264,11 @@ impl Cartridge {
             work,
             battery: header[6] & 2 != 0,
             device: if new { header[15] & 0x3f } else { 0 },
-            pal: new && header[12] & 3 == 1,
-            dendy: new && header[12] & 3 == 3,
+            region: match header[12] & 3 {
+                1 if new => Region::Pal,
+                3 if new => Region::Dendy,
+                _ => Region::Ntsc,
+            },
         })
     }
 }
@@ -275,13 +278,13 @@ impl Cartridge {
 /// what it reads to a number that it keeps.
 pub const NAMES_AT_POWER_ON: u8 = 0xff;
 
-/// A board in a PAL console. Each kind of board has code of its own for it, so that neither
-/// console's has to ask which one it is in.
+/// A board in a console that is not NTSC: PAL, or with `DENDY` a Dendy. It has code of its own for
+/// each, so that none has to ask which console it is in.
 #[derive(Clone, Debug)]
-pub struct Pal<B>(pub B);
+pub struct Abroad<B, const DENDY: bool>(pub B);
 
-impl<B: Board> Board for Pal<B> {
-    const PAL: bool = true;
+impl<B: Board, const DENDY: bool> Board for Abroad<B, DENDY> {
+    const REGION: Region = if DENDY { Region::Dendy } else { Region::Pal };
     const WATCHES: bool = B::WATCHES;
     const COUNTS: bool = B::COUNTS;
     const SEES_PPU: bool = B::SEES_PPU;
@@ -456,15 +459,15 @@ mod tests {
     #[test]
     fn only_a_new_header_says_that_a_game_is_for_pal_or_dendy_alone() {
         for (format, timing, only) in [
-            (8, 0, (false, false)),
-            (8, 1, (true, false)),
-            (8, 2, (false, false)),
-            (8, 3, (false, true)),
-            (0, 1, (false, false)),
+            (8, 0, Region::Ntsc),
+            (8, 1, Region::Pal),
+            (8, 2, Region::Ntsc),
+            (8, 3, Region::Dendy),
+            (0, 1, Region::Ntsc),
         ] {
             let mut game = file(1, 1, [0, format]);
             game[12] = timing;
-            assert_eq!(Cartridge::read(&game).map(|c| (c.pal, c.dendy)), Ok(only));
+            assert_eq!(Cartridge::read(&game).map(|c| c.region), Ok(only));
         }
     }
 

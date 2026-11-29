@@ -29,7 +29,10 @@ Write down what was a guess, in the code and in [the differences](hw/differences
 - **`before_write` has to say what the base does:** nothing, `Some(0)` when the
   patterns that the PPU sees can change, or `Some(1)` when its name tables can. To
   always say `Some(0)` is not safe ([Architecture](architecture.md#time)).
-- **Some boards start with name tables of their own,** whatever the header says.
+- **A board that chooses its name tables starts with them side by side,** unless it
+  has four screens or starts with something else
+  (`Memory::start_side_by_side`). What its header says of them means nothing. A
+  board whose name tables are wired has what its header says.
 - A bus conflict (`Memory::conflict`) is there only on boards that have one.
 - **Count in `wires.cycle` and `wires.dot`,** and not in NTSC's numbers.
 - Refuse states that cannot be, so that no bank is ever outside of its memory.
@@ -46,7 +49,8 @@ ported from or which documentation it rests on.
 
 1. **Write tests for its registers.** Make each one fail once, by breaking what it
    is for: a test that cannot fail shows nothing.
-2. `games()` makes every board run in the tests for savestates, reset, damage and PAL.
+2. `games()` makes every board run in the tests for savestates, reset and damage, and most of those
+   for savestates on PAL and Dendy too.
 3. **Run its games.** Compare them with the base if the base runs them
    ([compare with the base](https://github.com/emuforge/harness/blob/main/guides/playbooks/compare-with-base.md)).
    To agree with the base is no proof that both are right. If the base does not run

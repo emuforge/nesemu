@@ -8,7 +8,8 @@ use forge_state::{StateIo, Stateful};
 
 use crate::{
     apu::Apu,
-    board::{Board, Cartridge, LoadError, Nrom, Pal},
+    board::{Abroad, Board, Cartridge, LoadError, Nrom},
+    boards::any::Any,
     boards::bandai::{Fcg, Karaoke, OekaKids},
     boards::banks::{G101, Namco340, Sunsoft4, Tc0190, Vrc1, Vrc7, X1005, X1017},
     boards::counters::{Fme7, H3001, Ss88006, Sunsoft3},
@@ -24,11 +25,17 @@ use crate::{
     },
     cpu::{Bus, Clock, Cpu, NEVER, Wires},
     input::{Controllers, Input, Pad, Ports},
-    ppu::{self, HEIGHT, LINE, Ppu, WIDTH, ctrl, mask, status, vblank_end},
+    ppu::{self, HEIGHT, LINE, Ppu, WIDTH, ctrl, mask, status},
+    region::Region,
 };
 
 /// How many cycles the PPU's own data bus keeps a bit for: about 20 frames. It differs between chips.
 const DECAY: u64 = 600_000;
+
+/// When `$2007` is read again within this many master clocks, the second read gets what the first
+/// one left. It is a cycle of an NTSC console, and shorter than one on PAL and Dendy, so there it
+/// never happens. That is the base's choice, and what those consoles do is not known.
+const READ_AGAIN: u64 = 12;
 
 /// Sprite DMA: no transfer, or the byte that it is at.
 type SpriteDma = Option<u8>;
@@ -117,7 +124,7 @@ impl<B: Board> Machine<B> {
     fn new(board: B) -> Self {
         Self {
             ppu: Ppu::new(),
-            apu: Apu::new(B::PAL),
+            apu: Apu::new(B::REGION),
             board,
             latch: 0,
             latched_at: [0; 8],
@@ -294,7 +301,7 @@ impl<B: Board> Machine<B> {
         ppu.ctrl = data;
         let on = data & ctrl::NMI != 0 && ppu.status & status::VBLANK != 0;
         let at = wires.now + B::DOT;
-        if on && !was_on && at < vblank_end(B::PAL) {
+        if on && !was_on && at < B::REGION.vblank_end() {
             wires.nmi(at);
         }
         self.set_latch(wires, data);
@@ -475,7 +482,7 @@ impl<B: Board> Machine<B> {
         let before = self.latch;
         self.update_for(wires, B::DOT, address);
         // A read right after another gets what that one left.
-        let again = wires.total() - self.data_read_at <= u64::from(B::CYCLE);
+        let again = wires.total() - self.data_read_at <= READ_AGAIN;
         self.data_read_at = wires.total();
         let address = self.ppu.scroll.address & 0x3fff;
         let drawing = self.ppu.is_drawing();
@@ -572,7 +579,7 @@ impl<B: Board> Machine<B> {
         wires.halt_for_dma();
         wires.steal(B::CYCLE);
         let hidden = self.ppu.mask & mask::RENDERING == 0
-            || wires.now <= vblank_end(B::PAL) - 512 * B::CYCLE;
+            || wires.now <= B::REGION.vblank_end() - 512 * B::CYCLE;
         let simple =
             self.ppu.oam_address == 0 && page < 0x20 && !wires.apu_registers_answer() && hidden;
         // Reads are in get cycles.
@@ -783,7 +790,7 @@ impl<B: Board> Console<B> {
     /// Turns the console on with this board.
     pub fn new(board: B, ram_fill: u8) -> Self {
         let mut machine = Machine::new(board);
-        let mut cpu = Cpu::new(Box::new([ram_fill; 0x800]), ppu::frame(B::PAL), [B::CYCLE, B::DOT]);
+        let mut cpu = Cpu::new(Box::new([ram_fill; 0x800]), B::REGION.frame(), [B::CYCLE, B::DOT]);
         cpu.boot(&mut machine, 0);
         Self { cpu, machine }
     }
@@ -791,7 +798,7 @@ impl<B: Board> Console<B> {
     /// Presses the reset button, between two frames. The memory stays.
     pub fn reset(&mut self) {
         let Self { cpu, machine: m } = self;
-        cpu.reset(ppu::frame(B::PAL));
+        cpu.reset(B::REGION.frame());
         let frame_counter = m.apu.reset();
         m.pads = [Pad::NEW; 2];
         m.ports.reset();
@@ -828,10 +835,14 @@ impl<B: Board> Console<B> {
     /// version of its own, and an older one is still read.
     fn state(&mut self, io: &mut StateIo) {
         let Self { cpu, machine: m } = self;
+        // A state from another kind of console cannot be used. NTSC's frames have lengths of
+        // their own. PAL's and Dendy's are the same, so only Dendy's states have this section.
+        if B::REGION == Region::Dendy {
+            io.section(DENDY, 1, |_, _| {});
+        }
         io.section(*b"CPU ", 1, |io, _| io.io(cpu));
-        // A state says nothing else about the console, and a game can have both headers.
-        if !ppu::is_frame(B::PAL, cpu.wires.frame) {
-            io.fail("it is from another kind of console, or damaged");
+        if !ppu::is_frame(B::REGION, cpu.wires.frame) {
+            io.fail(ANOTHER_KIND);
         }
         io.section(*b"PPU ", 1, |io, _| io.io(&mut m.ppu));
         io.section(*b"APU ", 1, |io, _| io.io(&mut m.apu));
@@ -858,6 +869,25 @@ impl<B: Board> Console<B> {
     }
 }
 
+/// A Dendy with this board. Boards with the same needs share its code.
+fn dendy<B: Board>(board: B, ram_fill: u8) -> Box<dyn Nes> {
+    fn on<B: Board>(board: B, ram_fill: u8) -> Box<dyn Nes> {
+        Box::new(Console::new(Abroad::<_, true>(board), ram_fill))
+    }
+    match (B::WATCHES, B::COUNTS, B::SEES_PPU) {
+        (false, false, false) => on(Any::<false, false, false>::new(board), ram_fill),
+        (true, false, false) => on(Any::<true, false, false>::new(board), ram_fill),
+        (false, true, false) => on(Any::<false, true, false>::new(board), ram_fill),
+        (false, true, true) => on(Any::<false, true, true>::new(board), ram_fill),
+        needs => unreachable!("no board needs {needs:?}"),
+    }
+}
+
+/// The section that only a Dendy's states have.
+const DENDY: [u8; 4] = *b"DNDY";
+/// Why a state is refused that NTSC, PAL or Dendy consoles cannot all use.
+const ANOTHER_KIND: &str = "it is from another kind of console, or damaged";
+
 /// What is between the parts that have sections of their own.
 struct MachineState<'a, B>(&'a mut Machine<B>);
 
@@ -881,11 +911,11 @@ impl<B> Stateful for MachineState<'_, B> {
 pub trait Nes: Send {
     /// See [`Console::run_frame`].
     fn run_frame(&mut self, input: Input);
-    /// Whether it is a PAL console, as the game's header says. It has fewer frames a second.
-    fn is_pal(&self) -> bool;
+    /// The kind of console that this is.
+    fn region(&self) -> Region;
     /// How many frames it has a second.
     fn rate(&self) -> f64 {
-        if self.is_pal() { 53_203_425.0 / 1_063_920.0 } else { 39_375_000.0 / 655_171.0 }
+        self.region().rate()
     }
     /// What is saved, as a number that changes when that does.
     #[cfg(test)]
@@ -920,8 +950,8 @@ impl<B: Board> Nes for Console<B> {
     fn run_frame(&mut self, input: Input) {
         Console::run_frame(self, input);
     }
-    fn is_pal(&self) -> bool {
-        B::PAL
+    fn region(&self) -> Region {
+        B::REGION
     }
     #[cfg(test)]
     fn shape(&mut self) -> u64 {
@@ -970,7 +1000,10 @@ impl<B: Board> Nes for Console<B> {
         io.into_bytes()
     }
     fn load(&mut self, state: &[u8]) -> Result<(), String> {
-        forge_state::check(state)?;
+        let tags = forge_state::check(state)?;
+        if tags.contains(&DENDY) != (B::REGION == Region::Dendy) {
+            return Err(ANOTHER_KIND.into());
+        }
         let mut loaded = self.clone();
         let mut io = StateIo::load(state.to_vec());
         loaded.state(&mut io);
@@ -986,17 +1019,29 @@ impl<B: Board> Nes for Console<B> {
 
 /// Turns the console on with a game. `ram_fill` is what its memory has at first.
 pub fn load(file: &[u8], ram_fill: u8) -> Result<Box<dyn Nes>, LoadError> {
-    fn on<B: Board>(board: B, (pal, ram_fill): (bool, u8)) -> Box<dyn Nes> {
-        if pal {
-            Box::new(Console::new(Pal(board), ram_fill))
-        } else {
-            Box::new(Console::new(board, ram_fill))
+    load_in(file, ram_fill, None)
+}
+
+/// The same, in this kind of console, whatever the header says. Without one, it is as it says.
+///
+/// # Errors
+/// Why the game cannot be used.
+pub fn load_in(
+    file: &[u8],
+    ram_fill: u8,
+    region: Option<Region>,
+) -> Result<Box<dyn Nes>, LoadError> {
+    fn on<B: Board>(board: B, (region, ram_fill): (Region, u8)) -> Box<dyn Nes> {
+        match region {
+            Region::Ntsc => Box::new(Console::new(board, ram_fill)),
+            Region::Pal => Box::new(Console::new(Abroad::<_, false>(board), ram_fill)),
+            Region::Dendy => dendy(board, ram_fill),
         }
     }
     fn rare<M: Mapper>(
         c: &Cartridge,
         mapper: M,
-        made: (bool, u8),
+        made: (Region, u8),
     ) -> Result<Box<dyn Nes>, LoadError> {
         Ok(if M::COUNTS {
             on(Banked::new(c, Shared::<true>::new(mapper))?, made)
@@ -1004,9 +1049,10 @@ pub fn load(file: &[u8], ram_fill: u8) -> Result<Box<dyn Nes>, LoadError> {
             on(Banked::new(c, Shared::<false>::new(mapper))?, made)
         })
     }
-    let c = Cartridge::read(file)?;
+    let mut c = Cartridge::read(file)?;
+    c.region = region.unwrap_or(c.region);
     let controllers = Controllers::of(c.device);
-    let made = (c.pal, ram_fill);
+    let made = (c.region, ram_fill);
     let mut nes = match (c.mapper, c.submapper) {
         (0, _) if c.work != 0 => rare(&c, NromWork, made)?,
         (0, _) => on(Nrom::new(&c)?, made),
@@ -1027,7 +1073,7 @@ pub fn load(file: &[u8], ram_fill: u8) -> Result<Box<dyn Nes>, LoadError> {
         }
         (18, _) => rare(&c, Ss88006::NEW, made)?,
         (19, _) => on(N163::new(&c)?, made),
-        (24 | 26, _) => rare(&c, Vrc6::new(c.mapper, c.pal), made)?,
+        (24 | 26, _) => rare(&c, Vrc6::new(c.mapper, c.region), made)?,
         (22, _) => rare(&c, Vrc24::VRC2A, made)?,
         (23, 0 | 3) => rare(&c, Vrc24::VRC2B, made)?,
         (21 | 23 | 25, submapper) => {
@@ -1268,9 +1314,11 @@ mod tests {
     #[test]
     fn each_console_has_its_own_frames_a_second_and_sound_for_all_of_each() {
         for (mapper, game) in games() {
-            for (game, is_pal, rate) in [(pal(&game), true, 50.007), (game, false, 60.0988)] {
-                let mut nes = load(&game, 0).unwrap();
-                assert_eq!(nes.is_pal(), is_pal, "mapper {mapper}");
+            for (region, rate) in
+                [(Region::Ntsc, 60.0988), (Region::Pal, 50.007), (Region::Dendy, 50.007)]
+            {
+                let mut nes = load_in(&game, 0, Some(region)).unwrap();
+                assert_eq!(nes.region(), region, "mapper {mapper}");
                 assert!((nes.rate() - rate).abs() < 0.0001, "{}", nes.rate());
                 (0..3).for_each(|_| nes.run_frame([0, 0].into()));
                 let samples: usize = (0..100)
@@ -1281,6 +1329,45 @@ mod tests {
                     .sum();
                 let expected = 100.0 * f64::from(crate::sound::RATE) / nes.rate();
                 assert!((samples as f64 - expected).abs() < 2.0, "{mapper}: {samples}");
+            }
+        }
+    }
+
+    #[test]
+    fn two_reads_of_data_in_a_row_are_one_only_on_ntsc() {
+        fn second<B: Board>(board: B) -> u8 {
+            let mut console = Console::new(board, 0);
+            let Console { cpu, machine } = &mut console;
+            for (address, data) in [(0x2000, 0x11), (0x2001, 0x22)] {
+                machine.board.write_name(address, data);
+            }
+            machine.ppu.scroll.address = 0x2000;
+            cpu.wires.now = 1000 * B::CYCLE;
+            machine.read_ppu_data(&mut cpu.wires, 0x2007);
+            let first = machine.latch;
+            cpu.wires.now += B::CYCLE;
+            let second = machine.read_ppu_data(&mut cpu.wires, 0x2007);
+            assert_ne!(first, 0x11, "the first read gets what was in the buffer");
+            second
+        }
+        let (_, game) = games().remove(0);
+        let board = || Nrom::new(&Cartridge::read(&game).unwrap()).unwrap();
+        assert_ne!(second(board()), 0x11, "NTSC");
+        assert_eq!(second(Abroad::<_, false>(board())), 0x11, "PAL");
+        assert_eq!(second(Abroad::<_, true>(board())), 0x11, "Dendy");
+    }
+
+    #[test]
+    fn a_game_is_in_the_console_of_its_header_or_the_one_that_was_chosen() {
+        let (_, game) = games().remove(0);
+        for (byte, says) in
+            [(0, Region::Ntsc), (1, Region::Pal), (2, Region::Ntsc), (3, Region::Dendy)]
+        {
+            let mut game = pal(&game);
+            game[12] = byte;
+            assert_eq!(load(&game, 0).unwrap().region(), says, "{byte}");
+            for region in Region::ALL {
+                assert_eq!(load_in(&game, 0, Some(region)).unwrap().region(), region);
             }
         }
     }
@@ -1302,34 +1389,44 @@ mod tests {
             bank[..8].copy_from_slice(&[0xa9, 0x1e, 0x8d, 0x01, 0x20, 0x4c, 0x00, 0xe0]);
         }
         let board = || Nrom::new(&Cartridge::read(&game).unwrap()).unwrap();
-        assert_eq!(lengths(Pal(board())), [312 * 341 * 5; 4]);
+        assert_eq!(lengths(Abroad::<_, false>(board())), [312 * 341 * 5; 4]);
+        assert_eq!(lengths(Abroad::<_, true>(board())), [312 * 341 * 5; 4]);
         let mut ntsc = lengths(board());
         ntsc.sort_unstable();
         let frame = 262 * 341 * 4;
         assert_eq!(ntsc, [frame - 4, frame - 4, frame, frame]);
     }
 
+    /// PAL's and Dendy's frames have the same lengths, so it takes more than that to tell them
+    /// apart.
     #[test]
-    fn a_state_from_the_other_kind_of_console_is_refused() {
+    fn a_state_from_another_kind_of_console_is_refused() {
         for (mapper, game) in games() {
-            let mut consoles = [load(&game, 0).unwrap(), load(&pal(&game), 0).unwrap()];
-            let states = consoles.each_mut().map(|nes| {
+            let mut consoles = Region::ALL.map(|region| {
+                let mut nes = load_in(&game, 0, Some(region)).unwrap();
                 (0..20).for_each(|_| nes.run_frame([0, 0].into()));
-                nes.save()
+                nes
             });
-            for (nes, other) in consoles.iter_mut().zip([1, 0]) {
-                let before = nes.save();
-                let why = nes.load(&states[other]).unwrap_err();
-                assert!(why.contains("another kind of console"), "mapper {mapper}: {why}");
-                assert_eq!(nes.save(), before, "mapper {mapper}");
+            let states = consoles.each_mut().map(|nes| nes.save());
+            for (i, nes) in consoles.iter_mut().enumerate() {
+                for (j, state) in states.iter().enumerate() {
+                    if i == j {
+                        nes.load(state).unwrap();
+                        continue;
+                    }
+                    let why = nes.load(state).unwrap_err();
+                    assert_eq!(why, ANOTHER_KIND, "mapper {mapper}, {j} on {i}");
+                    assert_eq!(nes.save(), states[i], "mapper {mapper}");
+                }
             }
         }
     }
 
     #[test]
     fn a_new_console_goes_on_from_a_state_as_the_old_one_does() {
-        let both = |(mapper, game): (u16, Vec<u8>)| [(mapper, pal(&game)), (mapper, game)];
-        for (mapper, game) in games().into_iter().flat_map(both) {
+        let each = |(mapper, game): (u16, Vec<u8>)| Region::ALL.map(|r| (mapper, game.clone(), r));
+        for (mapper, game, region) in games().into_iter().flat_map(each) {
+            let load = |game, fill| load_in(game, fill, Some(region));
             let mut old = load(&game, 0).unwrap();
             (0..20).for_each(|_| old.run_frame([1, 0].into()));
             let state = old.save();
@@ -1472,9 +1569,10 @@ mod tests {
     fn the_saved_layout_of_each_board_is_the_recorded_one() {
         let mut shapes = Vec::new();
         for (mapper, game) in games() {
-            let ntsc = load(&game, 0).unwrap().shape();
-            let pal = load(&pal(&game), 0).unwrap().shape();
+            let [ntsc, pal, dendy] =
+                Region::ALL.map(|region| load_in(&game, 0, Some(region)).unwrap().shape());
             assert_eq!(pal, ntsc, "mapper {mapper}, PAL");
+            assert_ne!(dendy, ntsc, "mapper {mapper}: a Dendy's states have one section more");
             shapes.push((mapper, ntsc));
         }
         let (_, mut game) = games().into_iter().find(|game| game.0 == 4).unwrap();

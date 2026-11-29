@@ -8,7 +8,7 @@
 use super::Memory;
 use crate::board::{Board, Cartridge, LoadError};
 use crate::cpu::{Clock, IrqSource, NEVER, Wires};
-use crate::ppu::{LINE, View, vblank_end};
+use crate::ppu::{LINE, View};
 use forge_state::{StateIo, Stateful};
 
 /// Interrupts may be asked for.
@@ -176,8 +176,8 @@ impl Mmc5 {
             r: Registers::new(),
             sources: [Source::Program; 4],
             view: View::default(),
-            dot: if cartridge.pal { 5 } else { 4 },
-            vblank_end: vblank_end(cartridge.pal),
+            dot: cartridge.region.dot(),
+            vblank_end: cartridge.region.vblank_end(),
         };
         board.update_programs();
         board.show_a();

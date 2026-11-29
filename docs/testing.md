@@ -5,7 +5,7 @@ No one test shows that a game is right. Each shows something else:
 | Test | What it can show | What it cannot |
 |---|---|---|
 | unit tests | that a part does what its author thinks the hardware does | that this is what the hardware does |
-| AccuracyCoin | that timing and odd cases are as on the hardware, with NTSC and mapper 0 | anything about other boards, or PAL |
+| AccuracyCoin | that timing and odd cases are as on the hardware, with NTSC and mapper 0 | anything about other boards, PAL or Dendy |
 | the base | that a whole game does the same as on Nestopia | which one is right when they differ, or that both are |
 | `states` | that a game goes on from a state as it would have | that the game was right before |
 | the lab | that a game started and showed a picture | that it can be played |
@@ -27,7 +27,7 @@ cargo test -p nesemu-core vrc6       # only those with this in their names
 
 The tests themselves take about ten seconds. **Compiling them takes longer,** as each
 board with [code of its own](architecture.md#which-boards-share-code) adds a copy of
-the console, and another for PAL. On a busy machine it can take a minute or two. Set
+the console for NTSC and another for PAL. On a busy machine it can take a minute or two. Set
 `CARGO_BUILD_JOBS` and `RUST_TEST_THREADS` when the machine has other work to do.
 
 ## AccuracyCoin
@@ -63,8 +63,8 @@ each:
 | 62 | not the same. 52 have a header that names [a device that is not here](hw/input.md#what-is-not-emulated), and 2 more are for the Power Glove. For 5, [the header and the base's list differ](hw/files.md#when-the-header-is-wrong). The other 3 are the [*Karaoke Studio* games](hw/differences.md#what-is-not-known) |
 | 12 | not compared, as the base does not start them. They all start here |
 
-**Use the same console, devices and volumes on both.** A PAL game needs the base in
-PAL mode, and [the base's front end](hw/apu.md#cartridges-with-sound) changes the
+**Use the same console, devices and volumes on both.** To run one as PAL or Dendy
+needs the base in that mode, and [the base's front end](hw/apu.md#cartridges-with-sound) changes the
 volume of a cartridge's sound. Where they differ,
 [the differences](hw/differences.md) have what is known.
 

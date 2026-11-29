@@ -12,6 +12,7 @@ use forge_state::{StateIo, Stateful};
 use crate::{
     board::Board,
     cpu::{Clock, NEVER, Wires},
+    region::Region,
 };
 
 /// Master clocks in one dot of an NTSC console. [`Board::DOT`] is this console's.
@@ -28,27 +29,19 @@ const PRE_RENDER: i32 = -1;
 /// The lines after the last one that is drawn.
 const VBLANK: i32 = 240;
 
-// A frame starts with vertical blanking, so the pre-render line starts after 20 lines, or 70 on
-// PAL. An odd frame in which something is drawn is a dot shorter, but not on PAL.
+// A frame starts with vertical blanking, and an odd frame in which something is drawn is a dot
+// shorter, on NTSC alone. `Region` has the numbers.
 /// When vertical blanking ends on an NTSC console.
-pub const VBLANK_END: Clock = vblank_end(false);
+pub const VBLANK_END: Clock = Region::Ntsc.vblank_end();
 /// How long a frame of an NTSC console is.
-pub const FRAME: Clock = frame(false);
+pub const FRAME: Clock = Region::Ntsc.frame();
 
-/// When vertical blanking ends.
-pub const fn vblank_end(pal: bool) -> Clock {
-    if pal { 70 * LINE * 5 } else { 20 * LINE * 4 }
-}
-
-/// How long a frame is.
-pub const fn frame(pal: bool) -> Clock {
-    if pal { 312 * LINE * 5 } else { 262 * LINE * 4 }
-}
-
-/// Whether a frame can be this long. No length is both consoles'.
-pub fn is_frame(pal: bool, clocks: Clock) -> bool {
-    let (full, dot) = (frame(pal), if pal { 5 } else { 4 });
-    clocks == full || clocks == BOOT_FRAME * dot || !pal && clocks == full - dot
+/// Whether a frame can be this long. No length is both NTSC's and another console's, but PAL and
+/// Dendy have the same ones.
+pub fn is_frame(region: Region, clocks: Clock) -> bool {
+    clocks == region.frame()
+        || clocks == BOOT_FRAME * region.dot()
+        || region == Region::Ntsc && clocks == region.frame() - region.dot()
 }
 
 /// How long the first frame after power-on is, in dots.
@@ -417,21 +410,21 @@ impl Ppu {
     }
 
     /// How many dots there are in this time. The base rounds it up on PAL, where a cycle is not a
-    /// whole number of dots.
+    /// whole number of dots, and on Dendy.
     #[inline(always)]
     fn dots<B: Board>(at: Clock) -> Clock {
-        if B::PAL { at.div_ceil(B::DOT) } else { at / B::DOT }
+        if B::DOT == 5 { at.div_ceil(B::DOT) } else { at / B::DOT }
     }
 
     /// Starts a frame, and says how long it is.
     pub fn begin_frame(&mut self, wires: &mut Wires) {
-        let pal = wires.is_pal();
+        let region = wires.region();
         // Only an NTSC console has odd frames.
-        self.odd = !pal && !self.odd;
+        self.odd = region == Region::Ntsc && !self.odd;
         self.target = 0;
         let boot = BOOT_FRAME * wires.dot;
         let (at, frame) =
-            if self.dot == PRE { (vblank_end(pal), frame(pal)) } else { (boot, boot) };
+            if self.dot == PRE { (region.vblank_end(), region.frame()) } else { (boot, boot) };
         self.line_start = (at / wires.dot).wrapping_sub(self.dot);
         self.count = at;
         wires.set_frame(frame);
@@ -718,10 +711,10 @@ impl Ppu {
     }
 
     /// The line that sprites are fetched for. The chip compares only its low eight bits, so the
-    /// pre-render line, 261, is line 5, or 55 on PAL, where it is 311.
+    /// pre-render line, 261, is line 5, or 55 on PAL and Dendy, where it is 311.
     #[inline(always)]
     fn sprite_line<B: Board>(&self) -> u32 {
-        let pre_render = if B::PAL { 311 } else { 261 };
+        let pre_render = B::REGION.lines() - 1;
         if self.line == PRE_RENDER { pre_render & 0xff } else { self.line as u32 }
     }
 
@@ -887,7 +880,7 @@ impl Ppu {
                 self.count = NEVER;
                 if self.listens_at != 0 {
                     // Registers listen again after this much of the second frame.
-                    let lines = if wires.is_pal() { 310 } else { 260 };
+                    let lines = 240 + wires.region().blank_lines();
                     self.listens_at = (lines * LINE + 314 - BOOT_FRAME) * wires.dot;
                 }
                 Next::Frame
@@ -897,10 +890,13 @@ impl Ppu {
 
     /// The end of a line. The pre-render line of an odd frame stops a dot before its end: what
     /// `$2001` has by then decides whether the frame is a dot shorter.
-    fn end_line(&mut self) -> Next {
+    fn end_line<B: Board>(&mut self) -> Next {
         self.line += 1;
         if self.line == VBLANK {
             self.dot = VBLANK_0;
+            // Nothing happens in the idle lines, so they are only passed.
+            self.line_start = self.line_start.wrapping_add(B::REGION.idle_lines() * LINE);
+            self.count = self.count.saturating_sub(B::REGION.idle_lines() * LINE);
             Next::Dot
         } else if self.line == 0 && self.odd {
             self.dot = 339;
@@ -978,7 +974,7 @@ impl Ppu {
             338 => {
                 self.open_name(wires, board);
                 self.reset_second();
-                return self.end_line();
+                return self.end_line::<B>();
             }
             339 | 340 => {
                 self.reset_second();
@@ -1192,7 +1188,7 @@ impl Ppu {
                 for unit in &mut self.sprites.units[..active] {
                     unit.counter = 0;
                 }
-                let next = self.end_line();
+                let next = self.end_line::<B>();
                 if self.line != VBLANK {
                     self.background_mask = self.background_show[1];
                     self.sprite_mask = self.sprite_show[1];

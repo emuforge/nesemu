@@ -5,13 +5,14 @@
 //! are whole numbers, so every machine makes the same samples.
 
 use crate::cpu::Clock;
+use crate::region::Region;
 use forge_state::{StateIo, Stateful};
 
 /// Samples a second.
 pub const RATE: u32 = 48_000;
 /// What is different between consoles. The unit of time here is a part of a master clock, so that
 /// a sample is a whole number of them. An NTSC console has 236.25 MHz / 11 master clocks a second,
-/// and a PAL one has 26.6017125 million.
+/// and PAL and Dendy have 26.6017125 million.
 #[derive(Debug)]
 pub struct Timing {
     /// How many units a master clock has.
@@ -30,6 +31,8 @@ static NTSC: Timing = Timing {
     cycle: 12 * 88,
     noise: [4, 8, 16, 32, 64, 96, 128, 160, 202, 254, 380, 508, 762, 1016, 2034, 4068],
 };
+/// A Dendy's noise is NTSC's, in its own longer cycles.
+static DENDY: Timing = Timing { units: PAL.units, sample: PAL.sample, cycle: 15 * 1280, ..NTSC };
 static PAL: Timing = Timing {
     units: 1280,
     sample: 709_379,
@@ -39,8 +42,12 @@ static PAL: Timing = Timing {
 
 impl Timing {
     /// This console's.
-    pub fn of(pal: bool) -> &'static Self {
-        if pal { &PAL } else { &NTSC }
+    pub fn of(region: Region) -> &'static Self {
+        match region {
+            Region::Ntsc => &NTSC,
+            Region::Pal => &PAL,
+            Region::Dendy => &DENDY,
+        }
     }
 
     /// When the pulses and the noise first step after the console is turned on.
@@ -314,6 +321,7 @@ impl Noise {
 /// The channels, the mixer and the samples of this frame.
 #[derive(Clone, Debug)]
 pub struct Sound {
+    region: Region,
     timing: &'static Timing,
     pulses: [Pulse; 2],
     triangle: Triangle,
@@ -332,14 +340,15 @@ pub struct Sound {
 
 impl Sound {
     /// Silence, from a console that was just turned on.
-    pub fn new(pal: bool) -> Self {
-        let timing = Timing::of(pal);
+    pub fn new(region: Region) -> Self {
+        let timing = Timing::of(region);
         let level = |i: usize, scale: i64, a: i64, f: i64| {
             let dac = i as i64 * 256;
             if dac == 0 { 0 } else { scale * 256 * 192 * (f / 100) / (a * 256 * f / dac + f * 100) }
         };
         let other_levels = std::array::from_fn(|i| level(i, 16367, 24329, 500));
         Self {
+            region,
             timing,
             pulses: [Pulse::new(timing); 2],
             triangle: Triangle::new(timing),
@@ -359,7 +368,7 @@ impl Sound {
     /// Presses the reset button. Only the register of the triangle's linear counter stays.
     pub fn reset(&mut self) {
         let control = self.triangle.control;
-        *self = Self::new(std::ptr::eq(self.timing, &raw const PAL));
+        *self = Self::new(self.region);
         self.triangle.control = control;
     }
 
@@ -568,7 +577,7 @@ mod tests {
 
     #[test]
     fn a_console_that_was_just_turned_on_is_silent() {
-        let mut sound = Sound::new(false);
+        let mut sound = Sound::new(Region::Ntsc);
         let samples = play(&mut sound, 2000);
         assert!(samples[2..].iter().all(|s| s.abs() <= 400), "{:?}", &samples[..8]);
         assert!(samples[1500..].windows(2).all(|w| w[0].abs_diff(w[1]) <= 1));
@@ -576,7 +585,7 @@ mod tests {
 
     #[test]
     fn a_pulse_has_the_frequency_that_its_period_gives() {
-        let mut sound = Sound::new(false);
+        let mut sound = Sound::new(Region::Ntsc);
         for (address, data) in [(0x4000, 0xbf), (0x4002, 0xfd), (0x4003, 0)] {
             sound.write(address, data);
         }
@@ -588,7 +597,7 @@ mod tests {
 
     #[test]
     fn a_triangle_is_an_octave_below_a_pulse_of_the_same_period() {
-        let mut sound = Sound::new(false);
+        let mut sound = Sound::new(Region::Ntsc);
         for (address, data) in [(0x4008, 0xff), (0x400a, 0xfd), (0x400b, 0)] {
             sound.write(address, data);
         }
@@ -600,7 +609,7 @@ mod tests {
 
     #[test]
     fn the_steps_that_time_is_played_in_change_nothing() {
-        let (mut whole, mut parts) = (Sound::new(false), Sound::new(false));
+        let (mut whole, mut parts) = (Sound::new(Region::Ntsc), Sound::new(Region::Ntsc));
         for sound in [&mut whole, &mut parts] {
             for (address, data) in [
                 (0x4000, 0x7f),

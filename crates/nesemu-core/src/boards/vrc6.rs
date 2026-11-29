@@ -6,6 +6,7 @@ use super::counters::names;
 use super::konami::VrcIrq;
 use super::{HORIZONTAL, Mapper, Memory, VERTICAL};
 use crate::cpu::{Clock, Wires};
+use crate::region::Region;
 use crate::sound::{Blocker, Timing};
 use forge_state::StateIo;
 
@@ -156,10 +157,10 @@ pub struct Vrc6 {
 }
 
 impl Vrc6 {
-    /// The chip of mapper 24, or 26, in an NTSC or a PAL console.
-    pub fn new(mapper: u16, pal: bool) -> Self {
+    /// The chip of mapper 24, or 26, in this kind of console.
+    pub fn new(mapper: u16, region: Region) -> Self {
         let lines = if mapper == 24 { [2, 1] } else { [1, 2] };
-        Self { irq: VrcIrq::NEW, sound: Sound::new(Timing::of(pal)), lines }
+        Self { irq: VrcIrq::NEW, sound: Sound::new(Timing::of(region)), lines }
     }
 
     fn register(&self, address: u16) -> usize {
@@ -245,7 +246,7 @@ mod tests {
     #[test]
     fn its_two_mappers_have_two_address_lines_the_other_way_around() {
         for (mapper, first) in [(24, 1), (26, 2)] {
-            let chip = Vrc6::new(mapper, false);
+            let chip = Vrc6::new(mapper, Region::Ntsc);
             let mut board = Banked::new(&cartridge(16, 16), chip).unwrap();
             write(&mut board, &[(0x8000, 2), (0xc000, 9), (0xe000 | first, 8), (0xb003, 4)]);
             assert_eq!((programs(&mut board), board.pattern(0x1400)), ([4, 5, 9, 15], 8));
@@ -255,7 +256,7 @@ mod tests {
 
     /// The average of each sample, before what keeps the sound around zero.
     fn levels(writes: &[(u16, u8)], play: fn(&mut Sound) -> i64) -> Vec<i64> {
-        let mut board = Banked::new(&cartridge(16, 16), Vrc6::new(24, false)).unwrap();
+        let mut board = Banked::new(&cartridge(16, 16), Vrc6::new(24, Region::Ntsc)).unwrap();
         write(&mut board, writes);
         (0..48_000).map(|_| play(&mut board.mapper.sound)).collect()
     }

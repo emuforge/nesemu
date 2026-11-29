@@ -44,3 +44,5 @@ takes `$21` from the row and the column of the code. **nesemu takes `$20`:**
 | Why memory differs in the *Oeka Kids* games | their tablet is the likely cause. All 60 pictures of each agree |
 | Why memory differs in the *Karaoke Studio* games | the first bytes that differ have the bits that are left on the bus. That may not be the only cause |
 | How long a new VRC6 channel's step is | what the base does: 1 |
+| How the name tables start on a board that chooses them | side by side, as on the base when its list of games says nothing. For games that are not in its list, the base uses the header |
+| Whether PAL and Dendy make [two reads of `$2007` in a row](regions.md) one | what the base does: they do not |

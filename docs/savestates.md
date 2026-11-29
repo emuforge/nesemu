@@ -28,14 +28,15 @@ all of it was right,** so one that is refused changes nothing. It is refused whe
 - it is another game's, or its sum is wrong (in the app);
 - it ends too soon, or a section is not the one that should be there;
 - a value cannot be, such as a bank that is not in the cartridge;
-- it is from the other kind of console. NTSC and PAL have no length of a frame in
-  common, and each state has the length of its frame.
+- it is from another kind of console. NTSC's frames have lengths that PAL's and
+  Dendy's do not, and each state has the length of its frame. PAL and Dendy have the
+  same ones, so only a Dendy's state starts with a section `DNDY`.
 
 ## Changing what is saved
 
 **A state that somebody has must still load.** A test has a number for the layout of
 each board (`RECORDED` in `console.rs`), and fails when one changes. It also checks
-that a PAL console saves the same things.
+that a PAL console saves the same things, and that a Dendy does not.
 
 1. When only a new board was added, add its number. No other number may change.
 2. When an old one changed and you did not mean it, undo that.
