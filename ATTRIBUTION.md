@@ -37,9 +37,11 @@ its problems here, and not to them.
     `source/core/NstTimer.hpp`;
   - the colours (`crates/nesemu-core/src/palette.rs`), from
     `source/core/NstVideoRenderer.cpp`;
-  - the controllers, frames and reads of nothing
-    (`crates/nesemu-core/src/console.rs`), from `source/core/NstMachine.cpp`,
-    `source/core/input/NstInpPad.cpp` and `source/core/board/NstBoard.cpp`.
+  - what players use (`crates/nesemu-core/src/input.rs`), from `NstInpAdapter`,
+    `NstInpPad`, `NstInpPaddle`, `NstInpPowerPad` and `NstInpZapper` in
+    `source/core/input`, and `source/core/NstCartridgeInes.cpp`;
+  - frames and reads of nothing (`crates/nesemu-core/src/console.rs`), from
+    `source/core/NstMachine.cpp` and `source/core/board/NstBoard.cpp`.
 
 Its license is in `licenses/nestopia-COPYING`.
 

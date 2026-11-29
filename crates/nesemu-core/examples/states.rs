@@ -31,7 +31,7 @@ fn check(game: &[u8]) -> Result<usize, String> {
     let mut frame = 0;
     for at in [400, 1000] {
         while frame < at {
-            old.run_frame(buttons(frame));
+            old.run_frame(buttons(frame).into());
             frame += 1;
         }
         let state = old.save();
@@ -39,8 +39,8 @@ fn check(game: &[u8]) -> Result<usize, String> {
         let mut new = console::load(game, 0xff).map_err(|e| e.to_string())?;
         new.load(&state)?;
         for _ in 0..200 {
-            old.run_frame(buttons(frame));
-            new.run_frame(buttons(frame));
+            old.run_frame(buttons(frame).into());
+            new.run_frame(buttons(frame).into());
             if old.ram() != new.ram() {
                 return Err(format!("memory differs in frame {frame}, from frame {at}"));
             }

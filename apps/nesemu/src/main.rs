@@ -117,7 +117,7 @@ impl App {
             seen[i] = held[i] & !self.hidden[i];
         }
         for _ in 0..if self.fast { FAST } else { 1 } {
-            self.nes.run_frame(seen);
+            self.nes.run_frame(seen.into());
         }
         self.frames += 1;
         if let Some(audio) = &mut self.audio {

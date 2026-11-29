@@ -1,8 +1,8 @@
 //! The whole console: what the processor reaches by address, DMA, and frames.
 //!
 //! Ported from Nestopia (`ATTRIBUTION.md`): the PPU's registers and sprite DMA from `NstPpu.cpp`,
-//! sample DMA from `NstApu.cpp`, the controllers from `NstMachine.cpp` and `NstInpPad.cpp`, and
-//! reads of nothing from `NstBoard.cpp`.
+//! sample DMA from `NstApu.cpp`, the strobe from `NstMachine.cpp`, and reads of nothing from
+//! `NstBoard.cpp`.
 
 use forge_state::{StateIo, Stateful};
 
@@ -14,6 +14,7 @@ use crate::{
     boards::n163::N163,
     boards::{Axrom, Banked, Bnrom, Cnrom, Cprom, Dxrom, Gxrom, Mmc1, Mmc2, Mmc3, Uxrom},
     cpu::{Bus, CYCLE, Clock, Cpu, NEVER, Wires},
+    input::{Controllers, Input, Pad, Ports},
     ppu::{self, DOT, HEIGHT, LINE, Ppu, VBLANK_END, WIDTH, ctrl, mask, status},
 };
 
@@ -22,33 +23,6 @@ const DECAY: u64 = 600_000 * CYCLE as u64;
 
 /// Sprite DMA: no transfer, or the byte that it is at.
 type SpriteDma = Option<u8>;
-
-/// A controller: its buttons are A, B, select, start, up, down, left and right, from bit 0.
-#[derive(Clone, Copy, Debug)]
-struct Pad {
-    buttons: u8,
-    strobe: bool,
-    /// The buttons that are still to be read, inverted. After them come ones.
-    stream: u8,
-}
-
-impl Pad {
-    fn read(&mut self) -> u8 {
-        if self.strobe {
-            return self.buttons & 1;
-        }
-        let bit = !self.stream & 1;
-        self.stream >>= 1;
-        bit
-    }
-
-    fn strobe(&mut self, on: bool) {
-        if self.strobe && !on {
-            self.stream = !self.buttons;
-        }
-        self.strobe = on;
-    }
-}
 
 /// Everything but the processor.
 #[derive(Clone, Debug)]
@@ -67,6 +41,7 @@ pub struct Machine<B> {
     /// When `$2007` was last read.
     data_read_at: u64,
     pads: [Pad; 2],
+    ports: Ports,
     strobe_on: bool,
     /// Whether the controllers have seen it.
     strobe_seen: bool,
@@ -129,7 +104,6 @@ impl<B: Board> Bus for Machine<B> {
 
 impl<B: Board> Machine<B> {
     fn new(board: B) -> Self {
-        let pad = Pad { buttons: 0, strobe: false, stream: 0xff };
         Self {
             ppu: Ppu::new(),
             apu: Apu::new(),
@@ -138,7 +112,8 @@ impl<B: Board> Machine<B> {
             latched_at: [0; 8],
             read_buffer: 0xe8,
             data_read_at: 0,
-            pads: [pad; 2],
+            pads: [Pad::NEW; 2],
+            ports: Ports::new(Controllers::Two),
             strobe_on: false,
             strobe_seen: false,
             strobe_at: 0,
@@ -214,7 +189,8 @@ impl<B: Board> Machine<B> {
             0x4016 | 0x4017 => {
                 self.dma(wires, address);
                 self.show_strobe(wires);
-                wires.bus & 0xe0 | self.pads[usize::from(address & 1)].read()
+                let sent = self.read_port(wires, usize::from(address & 1));
+                wires.bus & 0xe0 | sent
             }
             _ => {
                 if B::SEES_PPU && (0x5000..0x6000).contains(&address) {
@@ -526,13 +502,36 @@ impl<B: Board> Machine<B> {
     // Controllers.
 
     /// The controllers look when a get cycle ends, so a strobe of one cycle can be missed.
+    fn read_port(&mut self, wires: &mut Wires, port: usize) -> u8 {
+        match self.ports.kind {
+            Controllers::Four => self.ports.read_four(port, &mut self.pads[port]),
+            Controllers::LightGun if port == 1 => {
+                if self.ports.input.aim.is_some() {
+                    self.update(wires, 0);
+                }
+                let (line, dot) = (self.ppu.line, self.ppu.dot().min(255));
+                let drawn = (0..HEIGHT as i32).contains(&line);
+                let drawn = drawn.then(|| line as u32 * WIDTH as u32 + dot);
+                self.ports.read_gun(drawn, &self.ppu.picture)
+            }
+            Controllers::PowerPad if port == 1 => self.ports.read_mat(),
+            Controllers::Paddle if port == 1 => self.ports.read_paddle(),
+            _ => self.pads[port].read(),
+        }
+    }
+
+    fn strobe(&mut self, on: bool) {
+        self.pads.iter_mut().for_each(|pad| pad.strobe(on));
+        self.ports.strobe(on);
+    }
+
     fn show_strobe(&mut self, wires: &Wires) {
         if self.strobe_on
             && !self.strobe_seen
             && (!self.apu.is_put_cycle(self.strobe_at) || wires.now > self.strobe_at + CYCLE)
         {
             self.strobe_seen = true;
-            self.pads.iter_mut().for_each(|pad| pad.strobe(true));
+            self.strobe(true);
         }
     }
 
@@ -546,7 +545,7 @@ impl<B: Board> Machine<B> {
         if !on {
             self.strobe_on = false;
             if std::mem::take(&mut self.strobe_seen) {
-                self.pads.iter_mut().for_each(|pad| pad.strobe(false));
+                self.strobe(false);
             }
         }
     }
@@ -775,15 +774,11 @@ impl<B: Board> Console<B> {
 
     /// Runs one frame with these buttons held: A, B, select, start, up, down, left and right,
     /// from bit 0. Opposite directions at once are let go, as no controller can press them.
-    pub fn run_frame(&mut self, buttons: [u8; 2]) {
-        for (pad, mut held) in self.machine.pads.iter_mut().zip(buttons) {
-            for both in [0x30, 0xc0] {
-                if held & both == both {
-                    held &= !both;
-                }
-            }
-            pad.buttons = held;
-        }
+    pub fn run_frame(&mut self, input: impl Into<Input>) {
+        let input = input.into();
+        let m = &mut self.machine;
+        m.pads.iter_mut().chain(&mut m.ports.pads).zip(input.pads).for_each(|(p, b)| p.hold(b));
+        m.ports.input = input;
         self.machine.apu.sound.begin_frame();
         self.machine.ppu.begin_frame(&mut self.cpu.wires);
         self.cpu.run_frame(&mut self.machine);
@@ -804,7 +799,15 @@ impl<B: Board> Console<B> {
         io.section(*b"CPU ", 1, |io, _| io.io(cpu));
         io.section(*b"PPU ", 1, |io, _| io.io(&mut m.ppu));
         io.section(*b"APU ", 1, |io, _| io.io(&mut m.apu));
-        io.section(*b"MACH", 1, |io, _| io.io(&mut MachineState(m)));
+        io.section(*b"MACH", 2, |io, version| {
+            io.io(&mut MachineState(m));
+            if version >= 2 {
+                io.io(&mut m.ports);
+            } else {
+                // There were only two controllers.
+                m.ports.reset();
+            }
+        });
         io.section(*b"CART", 1, |io, _| m.board.state(io));
     }
 
@@ -818,8 +821,6 @@ impl<B: Board> Console<B> {
         &self.cpu.wires.ram
     }
 }
-
-forge_state::state_fields!(Pad { buttons, strobe, stream });
 
 /// What is between the parts that have sections of their own.
 struct MachineState<'a, B>(&'a mut Machine<B>);
@@ -843,7 +844,11 @@ impl<B> Stateful for MachineState<'_, B> {
 /// costs one indirect call a frame.
 pub trait Nes: Send {
     /// See [`Console::run_frame`].
-    fn run_frame(&mut self, buttons: [u8; 2]);
+    fn run_frame(&mut self, input: Input);
+    /// Changes what is plugged in.
+    fn plug_in(&mut self, controllers: Controllers);
+    /// What is plugged in. At first, it is what the game's header says.
+    fn controllers(&self) -> Controllers;
     /// See [`Console::picture`].
     fn picture(&self) -> &[u16; WIDTH * HEIGHT];
     /// See [`Console::sound`].
@@ -863,8 +868,16 @@ pub trait Nes: Send {
 }
 
 impl<B: Board> Nes for Console<B> {
-    fn run_frame(&mut self, buttons: [u8; 2]) {
-        Console::run_frame(self, buttons);
+    fn run_frame(&mut self, input: Input) {
+        Console::run_frame(self, input);
+    }
+    fn plug_in(&mut self, controllers: Controllers) {
+        if self.machine.ports.kind != controllers {
+            self.machine.ports = Ports::new(controllers);
+        }
+    }
+    fn controllers(&self) -> Controllers {
+        self.machine.ports.kind
     }
     fn picture(&self) -> &[u16; WIDTH * HEIGHT] {
         Console::picture(self)
@@ -913,7 +926,8 @@ pub fn load(file: &[u8], ram_fill: u8) -> Result<Box<dyn Nes>, LoadError> {
         Box::new(Console::new(board, ram_fill))
     }
     let c = Cartridge::read(file)?;
-    Ok(match (c.mapper, c.submapper) {
+    let controllers = Controllers::of(c.device);
+    let mut nes = match (c.mapper, c.submapper) {
         (0, _) => on(Nrom::new(&c)?, ram_fill),
         (1, _) => on(Banked::new(&c, Mmc1::NEW)?, ram_fill),
         (2, _) => on(Banked::new(&c, Uxrom)?, ram_fill),
@@ -940,7 +954,9 @@ pub fn load(file: &[u8], ram_fill: u8) -> Result<Box<dyn Nes>, LoadError> {
         (119, _) => on(Banked::new(&c, Mmc3::TQROM)?, ram_fill),
         (206, _) => on(Banked::new(&c, Dxrom::NEW)?, ram_fill),
         (n, _) => return Err(LoadError::Mapper(n)),
-    })
+    };
+    nes.plug_in(controllers);
+    Ok(nes)
 }
 
 #[cfg(test)]
@@ -1084,16 +1100,16 @@ mod tests {
     fn a_new_console_goes_on_from_a_state_as_the_old_one_does() {
         for (mapper, game) in games() {
             let mut old = load(&game, 0).unwrap();
-            (0..20).for_each(|_| old.run_frame([1, 0]));
+            (0..20).for_each(|_| old.run_frame([1, 0].into()));
             let state = old.save();
             let mut new = load(&game, 0xff).unwrap();
-            (0..3).for_each(|_| new.run_frame([0x18, 2]));
+            (0..3).for_each(|_| new.run_frame([0x18, 2].into()));
             new.load(&state).unwrap();
             assert_eq!(new.save(), state, "mapper {mapper}");
             assert_ne!(old.ram()[0x10..0x12], [0, 0], "the program runs");
             for frame in 0..20 {
-                old.run_frame([frame, 0]);
-                new.run_frame([frame, 0]);
+                old.run_frame([frame, 0].into());
+                new.run_frame([frame, 0].into());
                 assert_eq!(old.ram(), new.ram(), "mapper {mapper}, frame {frame}");
                 assert_eq!(old.sound(), new.sound(), "mapper {mapper}, frame {frame}");
                 assert!(old.picture() == new.picture(), "mapper {mapper}, frame {frame}");
@@ -1106,7 +1122,7 @@ mod tests {
     fn a_state_that_cannot_be_used_changes_nothing_and_never_panics() {
         for (mapper, game) in games() {
             let mut nes = load(&game, 0).unwrap();
-            (0..5).for_each(|_| nes.run_frame([0, 0]));
+            (0..5).for_each(|_| nes.run_frame([0, 0].into()));
             let before = nes.save();
             for length in (0..before.len()).step_by(97) {
                 assert!(nes.load(&before[..length]).is_err(), "mapper {mapper}, {length}");
@@ -1134,6 +1150,47 @@ mod tests {
 
     /// When this fails, what is saved has changed. Give that section a new version, still read
     /// the old one, and only then record the new shape.
+    #[test]
+    fn a_state_from_before_there_were_more_than_two_controllers_is_still_read() {
+        let (_, game) = games().remove(0);
+        let mut console = Console::load(&game, 0).unwrap();
+        let mut new = load(&game, 0).unwrap();
+        (0..10).for_each(|frame| console.run_frame([frame, 0]));
+        let mut io = StateIo::save();
+        let Console { cpu, machine: m } = &mut console;
+        io.section(*b"CPU ", 1, |io, _| io.io(cpu));
+        io.section(*b"PPU ", 1, |io, _| io.io(&mut m.ppu));
+        io.section(*b"APU ", 1, |io, _| io.io(&mut m.apu));
+        io.section(*b"MACH", 1, |io, _| io.io(&mut MachineState(m)));
+        io.section(*b"CART", 1, |io, _| m.board.state(io));
+        new.plug_in(Controllers::Four);
+        new.load(&io.into_bytes()).unwrap();
+        assert_eq!(new.controllers(), Controllers::Four, "that is chosen, and not loaded");
+        new.plug_in(Controllers::Two);
+        for frame in 10..20 {
+            console.run_frame([frame, 0]);
+            new.run_frame([frame, 0].into());
+            assert_eq!((console.ram(), console.sound()), (new.ram(), new.sound()));
+        }
+    }
+
+    #[test]
+    fn a_game_gets_what_its_header_says_it_is_made_for() {
+        let (_, mut game) = games().remove(0);
+        for (format, device, controllers) in [
+            (8, 0x02, Controllers::Four),
+            (8, 0x1c, Controllers::Four),
+            (8, 0x08, Controllers::LightGun),
+            (8, 0x0c, Controllers::PowerPad),
+            (8, 0x0f, Controllers::Paddle),
+            (8, 0x01, Controllers::Two),
+            (0, 0x08, Controllers::Two),
+        ] {
+            (game[7], game[15]) = (format, device);
+            assert_eq!(load(&game, 0).unwrap().controllers(), controllers);
+        }
+    }
+
     #[test]
     fn the_saved_layout_of_each_board_is_the_recorded_one() {
         let shape = |console: &mut dyn FnMut(&mut StateIo)| {
@@ -1182,25 +1239,25 @@ mod tests {
     }
 
     const RECORDED: [(u8, u64); 19] = [
-        (0, 12574323497332282798),
-        (1, 546414046220618680),
-        (2, 17993804701814046358),
-        (3, 1234394160802227416),
-        (4, 15064261824593041950),
-        (5, 2004238760920243938),
-        (7, 1234394160802227416),
-        (9, 5188390622105709104),
-        (13, 12065023241978711024),
-        (18, 15761684692617405508),
-        (19, 18074032739067342642),
-        (34, 17993804701814046358),
-        (47, 10967090666424763311),
-        (66, 17993804701814046358),
-        (69, 2486997153187284345),
-        (118, 15064261824593041950),
-        (119, 15064261824593041950),
-        (206, 15469944073375530797),
+        (0, 11869675149136531215),
+        (1, 8488235150602102843),
+        (2, 17063003863119921987),
+        (3, 5490403243654688323),
+        (4, 1366384511237156675),
+        (5, 13020277668331790811),
+        (7, 5490403243654688323),
+        (9, 3617831480810072683),
+        (13, 3599428897731067407),
+        (18, 3993821721984460157),
+        (19, 10648991315073259869),
+        (34, 17063003863119921987),
+        (47, 2735488608930475108),
+        (66, 17063003863119921987),
+        (69, 16248706132387307206),
+        (118, 1366384511237156675),
+        (119, 1366384511237156675),
+        (206, 12572076217615156580),
         // MMC6.
-        (4, 15331993536851595030),
+        (4, 4549470614421176727),
     ];
 }

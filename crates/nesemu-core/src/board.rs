@@ -121,6 +121,8 @@ pub struct Cartridge {
     pub work: usize,
     /// Whether a battery keeps that memory.
     pub battery: bool,
+    /// The number of what players use, if the header says so.
+    pub device: u8,
 }
 
 impl Cartridge {
@@ -186,6 +188,7 @@ impl Cartridge {
             pattern_ram,
             work,
             battery: header[6] & 2 != 0,
+            device: if new { header[15] & 0x3f } else { 0 },
         })
     }
 }

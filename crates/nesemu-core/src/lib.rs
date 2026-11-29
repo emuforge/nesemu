@@ -12,6 +12,7 @@ pub mod board;
 pub mod boards;
 pub mod console;
 pub mod cpu;
+pub mod input;
 pub mod palette;
 pub mod ppu;
 pub mod sound;

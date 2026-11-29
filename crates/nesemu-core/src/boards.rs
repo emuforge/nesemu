@@ -832,6 +832,7 @@ mod tests {
             pattern_ram: 0x2000,
             work: 0x2000,
             battery: true,
+            device: 0,
         }
     }
 
