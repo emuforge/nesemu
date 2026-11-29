@@ -4,20 +4,36 @@
 //! Ported from Nestopia's `NstApu.cpp` and `NstApu.hpp` (`ATTRIBUTION.md`). The DMA itself reads
 //! memory, so it is with the console.
 
-use crate::cpu::{CYCLE, Clock, IrqSource, NEVER, Wires};
+use crate::cpu::{Clock, IrqSource, NEVER, Wires};
 use crate::sound::Sound;
 use forge_state::{StateIo, Stateful};
 
-/// When the frame's interrupt comes after `$4017` is written. It is there for three cycles.
-const FRAME_IRQ: Clock = 29830 * CYCLE;
-/// The steps of the frame counter, with four and with five steps.
-const STEPS: [[Clock; 4]; 2] = [
-    [7458 * CYCLE, 7456 * CYCLE, 7458 * CYCLE, 7458 * CYCLE],
-    [7458 * CYCLE, 7456 * CYCLE, 7458 * CYCLE, (7458 + 7452) * CYCLE],
-];
-/// Cycles for each bit the delta modulation channel plays.
-const RATES: [Clock; 16] =
-    [428, 380, 340, 320, 286, 254, 226, 214, 190, 160, 142, 128, 106, 84, 72, 54];
+/// What is different between consoles.
+#[derive(Debug)]
+struct Timing {
+    /// How long a cycle is, in master clocks.
+    cycle: Clock,
+    /// How many cycles after `$4017` is written the frame's interrupt comes. It is there for
+    /// three of them.
+    frame_irq: Clock,
+    /// How many cycles the steps of the frame counter take, with four and with five steps.
+    steps: [[Clock; 4]; 2],
+    /// How many cycles each bit that the delta modulation channel plays takes.
+    rates: [Clock; 16],
+}
+
+static NTSC: Timing = Timing {
+    cycle: 12,
+    frame_irq: 29830,
+    steps: [[7458, 7456, 7458, 7458], [7458, 7456, 7458, 7458 + 7452]],
+    rates: [428, 380, 340, 320, 286, 254, 226, 214, 190, 160, 142, 128, 106, 84, 72, 54],
+};
+static PAL: Timing = Timing {
+    cycle: 16,
+    frame_irq: 33254,
+    steps: [[8314, 8314, 8312, 8314], [8314, 8314, 8312, 8314 + 8312]],
+    rates: [398, 354, 316, 298, 276, 236, 210, 198, 176, 148, 132, 118, 98, 78, 66, 50],
+};
 const LENGTHS: [u8; 32] = [
     10, 254, 20, 2, 40, 4, 80, 6, 160, 8, 60, 10, 14, 12, 26, 14, 12, 16, 24, 18, 48, 20, 96, 22,
     192, 24, 72, 26, 16, 28, 32, 30,
@@ -91,6 +107,8 @@ pub struct Dmc {
 /// The sound unit.
 #[derive(Clone, Debug)]
 pub struct Apu {
+    /// It is the console's, and never changes.
+    timing: &'static Timing,
     ctrl: u8,
     step_at: Clock,
     step: usize,
@@ -110,29 +128,25 @@ pub struct Apu {
     pub dmc: Dmc,
 }
 
-impl Default for Apu {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl Apu {
     /// A sound unit that was just turned on.
-    pub fn new() -> Self {
+    pub fn new(pal: bool) -> Self {
+        let timing = if pal { &PAL } else { &NTSC };
         Self {
+            timing,
             ctrl: 0,
-            step_at: FRAME_IRQ,
+            step_at: timing.frame_irq * timing.cycle,
             step: 0,
-            irq_at: FRAME_IRQ - CYCLE,
+            irq_at: (timing.frame_irq - 1) * timing.cycle,
             irq_repeat: 0,
             irq_shown_until: 0,
             phantom_until: 0,
             lengths: [Length::default(); 4],
-            sound: Sound::new(),
-            dmc_at: RATES[0] * CYCLE,
+            sound: Sound::new(pal),
+            dmc_at: timing.rates[0] * timing.cycle,
             dmc: Dmc {
                 ctrl: 0,
-                rate: RATES[0] * CYCLE,
+                rate: timing.rates[0] * timing.cycle,
                 start: 0xc000,
                 length: 1,
                 level: 0,
@@ -152,9 +166,9 @@ impl Apu {
     /// Presses the reset button, and gives what `$4017` has, which the console writes again.
     pub fn reset(&mut self) -> u8 {
         let ctrl = self.ctrl;
-        let mut sound = std::mem::take(&mut self.sound);
+        let mut sound = self.sound.clone();
         sound.reset();
-        *self = Self { ctrl, sound, ..Self::new() };
+        *self = Self { ctrl, sound, ..Self::new(std::ptr::eq(self.timing, &raw const PAL)) };
         if ctrl != 0 {
             self.irq_at = NEVER;
         }
@@ -169,7 +183,7 @@ impl Apu {
     /// Whether DMA can only write in this cycle. The delta modulation channel's clock always
     /// falls on such a cycle, and so tells one kind from the other.
     pub fn is_put_cycle(&self, at: Clock) -> bool {
-        (self.dmc_at.abs_diff(at) / CYCLE) & 1 == 0
+        (self.dmc_at.abs_diff(at) / self.timing.cycle) & 1 == 0
     }
 
     /// Steps the frame counter up to this moment, without it.
@@ -178,7 +192,8 @@ impl Apu {
             self.play_to(self.step_at);
             self.step_channels(self.step & 1 != 0);
             self.step = (self.step + 1) & 3;
-            self.step_at += STEPS[usize::from(self.ctrl >> 7)][self.step];
+            self.step_at +=
+                self.timing.steps[usize::from(self.ctrl >> 7)][self.step] * self.timing.cycle;
         }
         self.play_to(at);
     }
@@ -203,14 +218,18 @@ impl Apu {
     pub fn raise_irq(&mut self, wires: &mut Wires, now: Clock) {
         if self.ctrl & NO_FRAME_IRQ != 0 {
             if self.irq_repeat.is_multiple_of(3) {
-                self.phantom_until = self.irq_at + 2 * CYCLE;
+                self.phantom_until = self.irq_at + 2 * self.timing.cycle;
             }
         } else {
             wires.irq(IrqSource::Frame, self.irq_at);
         }
         loop {
             let last_of_three = self.irq_repeat % 3 == 2;
-            self.irq_at += if last_of_three { FRAME_IRQ - 2 * CYCLE } else { CYCLE };
+            self.irq_at += if last_of_three {
+                (self.timing.frame_irq - 2) * self.timing.cycle
+            } else {
+                self.timing.cycle
+            };
             self.irq_repeat += 1;
             if self.irq_at > now {
                 break;
@@ -220,10 +239,10 @@ impl Apu {
 
     /// When something here next needs the processor to look.
     pub fn next(&self) -> Clock {
-        let mut next = (self.dmc_at + 2 * CYCLE).min(self.irq_at);
+        let mut next = (self.dmc_at + 2 * self.timing.cycle).min(self.irq_at);
         for at in [self.dmc.load_at, self.dmc.abort_at] {
             if at != 0 {
-                next = next.min(at + 2 * CYCLE);
+                next = next.min(at + 2 * self.timing.cycle);
             }
         }
         next
@@ -252,7 +271,7 @@ impl Apu {
             }
             0x4010 => {
                 self.dmc.ctrl = data;
-                self.dmc.rate = RATES[usize::from(data & 0x0f)] * CYCLE;
+                self.dmc.rate = self.timing.rates[usize::from(data & 0x0f)] * self.timing.cycle;
                 if data & IRQ == 0 {
                     wires.clear_irq(IrqSource::Dmc);
                 }
@@ -277,7 +296,7 @@ impl Apu {
             length.enable(data >> i & 1 != 0);
         }
         wires.clear_irq(IrqSource::Dmc);
-        let soon = wires.now + CYCLE;
+        let soon = wires.now + self.timing.cycle;
         let dmc = &mut self.dmc;
         if data & 0x10 == 0 {
             // A DMA that has started to halt the processor still takes a cycle.
@@ -287,7 +306,7 @@ impl Apu {
                 dmc.bits == 0 && dmc.byte.is_some() && dmc.left != 0 && self.dmc_at <= soon
             };
             if halting {
-                wires.steal(CYCLE);
+                wires.steal(self.timing.cycle);
             }
             dmc.left = 0;
             dmc.load_at = 0;
@@ -295,13 +314,13 @@ impl Apu {
         } else if dmc.left == 0 {
             dmc.left = dmc.length;
             dmc.address = dmc.start;
-            dmc.enabled_at = wires.now + 3 * CYCLE;
+            dmc.enabled_at = wires.now + 3 * self.timing.cycle;
             if dmc.byte.is_none() {
                 // The first read halts the processor three cycles after a write in a put cycle,
                 // and four after one in a get cycle.
                 let delay = if self.is_put_cycle(wires.now) { 1 } else { 2 };
-                self.dmc.load_at = wires.now + delay * CYCLE;
-                wires.wake_at(self.dmc.load_at + 2 * CYCLE);
+                self.dmc.load_at = wires.now + delay * self.timing.cycle;
+                wires.wake_at(self.dmc.load_at + 2 * self.timing.cycle);
             }
         }
     }
@@ -319,7 +338,8 @@ impl Apu {
         // still sees it.
         let frame = IrqSource::Frame as u8;
         if status & frame != 0 {
-            self.irq_shown_until = if self.is_put_cycle(now) { 0 } else { now + 2 * CYCLE };
+            self.irq_shown_until =
+                if self.is_put_cycle(now) { 0 } else { now + 2 * self.timing.cycle };
         } else if now < self.irq_shown_until {
             status |= frame;
             self.irq_shown_until = 0;
@@ -335,16 +355,16 @@ impl Apu {
     /// Writes `$4017`. DMA that was due is done.
     pub fn write_frame_counter(&mut self, wires: &mut Wires, data: u8) {
         let mut at = wires.now;
-        if !wires.total().is_multiple_of(2 * u64::from(CYCLE)) {
-            at += CYCLE;
+        if !wires.total().is_multiple_of(2 * u64::from(self.timing.cycle)) {
+            at += self.timing.cycle;
         }
         self.run_to(at);
         if self.is_irq_due(at) {
             self.raise_irq(wires, at);
         }
-        at += CYCLE;
+        at += self.timing.cycle;
         self.ctrl = data & (NO_FRAME_IRQ | FIVE_STEPS);
-        self.step_at = at + STEPS[usize::from(data >> 7)][0];
+        self.step_at = at + self.timing.steps[usize::from(data >> 7)][0] * self.timing.cycle;
         self.step = 0;
         self.irq_repeat = 0;
         if data & NO_FRAME_IRQ != 0 {
@@ -354,7 +374,7 @@ impl Apu {
             self.irq_at = NEVER;
             self.step_channels(true);
         } else {
-            self.irq_at = at + FRAME_IRQ;
+            self.irq_at = at + self.timing.frame_irq * self.timing.cycle;
         }
     }
 
@@ -402,24 +422,24 @@ impl Apu {
     /// chip starts another DMA and gives it up a cycle later.
     pub fn first_byte_read(&mut self, wires: &mut Wires, load_at: Clock) {
         let dmc = &mut self.dmc;
-        dmc.loaded_at = load_at + 4 * CYCLE;
+        dmc.loaded_at = load_at + 4 * self.timing.cycle;
         if dmc.left == 0
             && dmc.ctrl & LOOP == 0
             && dmc.bits == 0
-            && (dmc.loaded_at..dmc.loaded_at + 2 * CYCLE).contains(&self.dmc_at)
+            && (dmc.loaded_at..dmc.loaded_at + 2 * self.timing.cycle).contains(&self.dmc_at)
         {
             dmc.abort_at = self.dmc_at;
-            wires.wake_at(dmc.abort_at + CYCLE);
+            wires.wake_at(dmc.abort_at + self.timing.cycle);
         }
     }
 
     /// Takes the cycle of a DMA that was given up, unless the processor was writing.
     pub fn run_abort(&mut self, wires: &mut Wires) {
         let at = self.dmc.abort_at;
-        if at != 0 && at + CYCLE <= wires.now {
+        if at != 0 && at + self.timing.cycle <= wires.now {
             self.dmc.abort_at = 0;
             if !wires.is_write_cycle(at) {
-                wires.steal(CYCLE);
+                wires.steal(self.timing.cycle);
             }
         }
     }
@@ -476,7 +496,10 @@ impl Stateful for Apu {
         io.io(&mut self.sound);
         io.io(&mut self.dmc_at);
         io.io(&mut self.dmc);
-        if self.step > 3 || self.dmc.level > 0x7f || !RATES.contains(&(self.dmc.rate / CYCLE)) {
+        if self.step > 3
+            || self.dmc.level > 0x7f
+            || !self.timing.rates.contains(&(self.dmc.rate / self.timing.cycle))
+        {
             io.fail("the sound unit cannot be like this");
         }
     }

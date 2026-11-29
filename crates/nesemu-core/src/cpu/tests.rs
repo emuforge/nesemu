@@ -35,7 +35,7 @@ fn console(program: &[u8]) -> (Cpu, Flat) {
     let mut bus = Flat { memory: vec![0xea; 0x10000], reads: vec![], writes: vec![], steal: 0 };
     bus.memory[0x8000..0x8000 + program.len()].copy_from_slice(program);
     bus.memory[0xfffa..].copy_from_slice(&[0x00, 0x90, 0x00, 0x80, 0x00, 0xa0]);
-    let mut cpu = Cpu::new(Box::new([0; 0x800]), 357_368);
+    let mut cpu = Cpu::new(Box::new([0; 0x800]), 357_368, [CYCLE, 4]);
     cpu.boot(&mut bus, 0);
     bus.reads.clear();
     bus.writes.clear();

@@ -4,27 +4,57 @@
 //! mixed at each change, as the mixer is not linear, and then averaged for each sample. Times
 //! are whole numbers, so every machine makes the same samples.
 
-use crate::cpu::{CYCLE, Clock};
+use crate::cpu::Clock;
 use forge_state::{StateIo, Stateful};
 
 /// Samples a second.
 pub const RATE: u32 = 48_000;
-/// The unit of time here is a part of a master clock, so that a sample is a whole number of them:
-/// there are 236.25 MHz / 11 master clocks a second.
-pub const UNITS: i64 = 88;
-/// How long a sample is, in that unit.
-pub const SAMPLE: i64 = 39_375;
-const CYCLE_UNITS: i64 = CYCLE as i64 * UNITS;
+/// What is different between consoles. The unit of time here is a part of a master clock, so that
+/// a sample is a whole number of them. An NTSC console has 236.25 MHz / 11 master clocks a second,
+/// and a PAL one has 26.6017125 million.
+#[derive(Debug)]
+pub struct Timing {
+    /// How many units a master clock has.
+    pub units: i64,
+    /// How many units a sample takes.
+    pub sample: i64,
+    /// How many units a cycle takes.
+    cycle: i64,
+    /// How many cycles each of the noise's steps takes.
+    noise: [i64; 16],
+}
 
-/// When the pulses and the noise first step after the console is turned on.
-const FIRST: i64 = 2048 * CYCLE_UNITS;
+static NTSC: Timing = Timing {
+    units: 88,
+    sample: 39_375,
+    cycle: 12 * 88,
+    noise: [4, 8, 16, 32, 64, 96, 128, 160, 202, 254, 380, 508, 762, 1016, 2034, 4068],
+};
+static PAL: Timing = Timing {
+    units: 1280,
+    sample: 709_379,
+    cycle: 16 * 1280,
+    noise: [4, 7, 14, 30, 60, 88, 118, 148, 188, 236, 354, 472, 708, 944, 1890, 3778],
+};
 
-/// No channel waits longer than this for its next step.
-const LONGEST: i64 = 4096 * 2 * CYCLE_UNITS;
+impl Timing {
+    /// This console's.
+    pub fn of(pal: bool) -> &'static Self {
+        if pal { &PAL } else { &NTSC }
+    }
+
+    /// When the pulses and the noise first step after the console is turned on.
+    fn first(&self) -> i64 {
+        2048 * self.cycle
+    }
+
+    /// No channel waits longer than this for its next step.
+    fn longest(&self) -> i64 {
+        4096 * 2 * self.cycle
+    }
+}
 
 const DUTY: [u8; 4] = [0b0000_0010, 0b0000_0110, 0b0001_1110, 0b1111_1001];
-const NOISE_PERIODS: [i64; 16] =
-    [4, 8, 16, 32, 64, 96, 128, 160, 202, 254, 380, 508, 762, 1016, 2034, 4068];
 /// What the triangle plays, as an average, when it is too high to hear.
 const TRIANGLE_AVERAGE: u8 = 7;
 
@@ -80,6 +110,8 @@ impl Envelope {
 
 #[derive(Clone, Copy, Debug)]
 struct Pulse {
+    /// How long a cycle of the processor is. It is the console's, and never changes.
+    cycle: i64,
     envelope: Envelope,
     wave: u16,
     period: i64,
@@ -96,24 +128,27 @@ struct Pulse {
 }
 
 impl Pulse {
-    const NEW: Self = Self {
-        envelope: Envelope::NEW,
-        wave: 0,
-        period: 2 * CYCLE_UNITS,
-        timer: FIRST,
-        step: 0,
-        duty: 0,
-        valid: false,
-        active: false,
-        sweep_rate: 0,
-        sweep_count: 1,
-        sweep_reload: false,
-        sweep_down: false,
-        sweep_shift: 0,
-    };
+    fn new(timing: &Timing) -> Self {
+        Self {
+            cycle: timing.cycle,
+            envelope: Envelope::NEW,
+            wave: 0,
+            period: 2 * timing.cycle,
+            timer: timing.first(),
+            step: 0,
+            duty: 0,
+            valid: false,
+            active: false,
+            sweep_rate: 0,
+            sweep_count: 1,
+            sweep_reload: false,
+            sweep_down: false,
+            sweep_shift: 0,
+        }
+    }
 
     fn update(&mut self) {
-        self.period = (i64::from(self.wave) + 1) * 2 * CYCLE_UNITS;
+        self.period = (i64::from(self.wave) + 1) * 2 * self.cycle;
         let up = if self.sweep_down { 0 } else { self.wave >> self.sweep_shift };
         self.valid = self.wave >= 8 && self.wave + up <= 0x7ff;
     }
@@ -184,6 +219,8 @@ impl Pulse {
 
 #[derive(Clone, Copy, Debug)]
 struct Triangle {
+    /// How long a cycle of the processor is. It is the console's, and never changes.
+    cycle: i64,
     control: u8,
     wave: u16,
     timer: i64,
@@ -195,19 +232,22 @@ struct Triangle {
 }
 
 impl Triangle {
-    const NEW: Self = Self {
-        control: 0,
-        wave: 0,
-        timer: CYCLE_UNITS,
-        step: 16,
-        level: 15,
-        linear: 0,
-        reload: false,
-        gate: false,
-    };
+    fn new(timing: &Timing) -> Self {
+        Self {
+            cycle: timing.cycle,
+            control: 0,
+            wave: 0,
+            timer: timing.cycle,
+            step: 16,
+            level: 15,
+            linear: 0,
+            reload: false,
+            gate: false,
+        }
+    }
 
     fn period(&self) -> i64 {
-        (i64::from(self.wave) + 1) * CYCLE_UNITS
+        (i64::from(self.wave) + 1) * self.cycle
     }
 
     fn step_linear(&mut self) {
@@ -247,14 +287,16 @@ struct Noise {
 }
 
 impl Noise {
-    const NEW: Self = Self {
-        envelope: Envelope::NEW,
-        period: NOISE_PERIODS[0] * CYCLE_UNITS,
-        timer: FIRST,
-        bits: 1,
-        tap: 13,
-        active: false,
-    };
+    fn new(timing: &Timing) -> Self {
+        Self {
+            envelope: Envelope::NEW,
+            period: timing.noise[0] * timing.cycle,
+            timer: timing.first(),
+            bits: 1,
+            tap: 13,
+            active: false,
+        }
+    }
 
     fn level(&self) -> u8 {
         if self.active && self.bits & 0x4000 == 0 { self.envelope.volume() } else { 0 }
@@ -272,6 +314,7 @@ impl Noise {
 /// The channels, the mixer and the samples of this frame.
 #[derive(Clone, Debug)]
 pub struct Sound {
+    timing: &'static Timing,
     pulses: [Pulse; 2],
     triangle: Triangle,
     noise: Noise,
@@ -289,16 +332,18 @@ pub struct Sound {
 
 impl Sound {
     /// Silence, from a console that was just turned on.
-    pub fn new() -> Self {
+    pub fn new(pal: bool) -> Self {
+        let timing = Timing::of(pal);
         let level = |i: usize, scale: i64, a: i64, f: i64| {
             let dac = i as i64 * 256;
             if dac == 0 { 0 } else { scale * 256 * 192 * (f / 100) / (a * 256 * f / dac + f * 100) }
         };
         let other_levels = std::array::from_fn(|i| level(i, 16367, 24329, 500));
         Self {
-            pulses: [Pulse::NEW; 2],
-            triangle: Triangle::NEW,
-            noise: Noise::NEW,
+            timing,
+            pulses: [Pulse::new(timing); 2],
+            triangle: Triangle::new(timing),
+            noise: Noise::new(timing),
             at: 0,
             done: 0,
             sum: 0,
@@ -314,7 +359,7 @@ impl Sound {
     /// Presses the reset button. Only the register of the triangle's linear counter stays.
     pub fn reset(&mut self) {
         let control = self.triangle.control;
-        *self = Self::new();
+        *self = Self::new(std::ptr::eq(self.timing, &raw const PAL));
         self.triangle.control = control;
     }
 
@@ -358,7 +403,8 @@ impl Sound {
             _ => match register {
                 0 => self.noise.envelope.control = data,
                 2 => {
-                    self.noise.period = NOISE_PERIODS[usize::from(data & 15)] * CYCLE_UNITS;
+                    self.noise.period =
+                        self.timing.noise[usize::from(data & 15)] * self.timing.cycle;
                     self.noise.tap = if data & 0x80 != 0 { 8 } else { 13 };
                 }
                 3 => self.noise.envelope.restart = true,
@@ -386,7 +432,7 @@ impl Sound {
         if at <= self.at {
             return;
         }
-        let mut span = i64::from(at - self.at) * UNITS;
+        let mut span = i64::from(at - self.at) * self.timing.units;
         self.at = at;
         for (pulse, on) in self.pulses.iter_mut().zip(on) {
             pulse.active = on && pulse.valid && pulse.envelope.volume() != 0;
@@ -394,10 +440,10 @@ impl Sound {
         self.triangle.gate = on[2] && self.triangle.linear != 0;
         self.noise.active = on[3] && self.noise.envelope.volume() != 0;
         while span > 0 {
-            let part = span.min(SAMPLE - self.done);
+            let part = span.min(self.timing.sample - self.done);
             self.play(part, delta);
             span -= part;
-            if self.done == SAMPLE {
+            if self.done == self.timing.sample {
                 self.finish_sample();
             }
         }
@@ -421,7 +467,7 @@ impl Sound {
             // the first and more and more for the second.
             let level = self.level(delta);
             let rise = step * (2 * self.done + step);
-            self.sum += level * (step * 2 * SAMPLE - rise);
+            self.sum += level * (step * 2 * self.timing.sample - rise);
             self.next_sum += level * rise;
             self.done += step;
             self.pulses.iter_mut().for_each(|pulse| pulse.advance(step));
@@ -440,16 +486,10 @@ impl Sound {
     }
 
     fn finish_sample(&mut self) {
-        let level = self.sum / (SAMPLE * 2 * SAMPLE);
+        let level = self.sum / (2 * self.timing.sample * self.timing.sample);
         self.sum = std::mem::take(&mut self.next_sum);
         self.done = 0;
         self.samples.push(self.blocker.apply(level).clamp(-32768, 32767) as i16);
-    }
-}
-
-impl Default for Sound {
-    fn default() -> Self {
-        Self::new()
     }
 }
 
@@ -484,23 +524,25 @@ impl Stateful for Sound {
         io.io(&mut self.next_sum);
         io.io(&mut self.blocker);
         // What is here is used to find its place in tables, and to count time that has to pass.
+        let Timing { cycle, sample, noise: periods, .. } = self.timing;
+        let longest = self.timing.longest();
         let time = |timer: i64, period: i64| period > 0 && (0..=period).contains(&timer);
         let pulses = self.pulses.iter().all(|p| {
-            let period = (i64::from(p.wave) + 1) * 2 * CYCLE_UNITS;
-            let timer = (0..=LONGEST).contains(&p.timer);
+            let period = (i64::from(p.wave) + 1) * 2 * cycle;
+            let timer = (0..=longest).contains(&p.timer);
             let shape = p.wave <= 0x7ff && p.duty < 4 && p.step < 8 && p.sweep_shift < 8;
-            (p.period == period || p.period == Pulse::NEW.period) && timer && shape
+            (p.period == period || p.period == 2 * cycle) && timer && shape
         });
         let t = &self.triangle;
-        let triangle = t.wave <= 0x7ff && t.level < 16 && (0..=LONGEST).contains(&t.timer);
+        let triangle = t.wave <= 0x7ff && t.level < 16 && (0..=longest).contains(&t.timer);
         let n = &self.noise;
-        let noise = NOISE_PERIODS.contains(&(n.period / CYCLE_UNITS))
-            && (0..=LONGEST).contains(&n.timer)
+        let noise = periods.contains(&(n.period / cycle))
+            && (0..=longest).contains(&n.timer)
             && (n.tap == 8 || n.tap == 13);
         let envelopes =
             [&self.pulses[0].envelope, &self.pulses[1].envelope, &n.envelope].map(|e| e.decay < 16);
         let all = pulses && triangle && noise && envelopes == [true; 3];
-        if !all || !time(self.done, SAMPLE - 1) {
+        if !all || !time(self.done, sample - 1) {
             io.fail("the sound cannot be like this");
         }
     }
@@ -515,7 +557,7 @@ mod tests {
     /// Plays this many samples, and some more to be sure of it.
     fn play(sound: &mut Sound, samples: usize) -> Vec<i16> {
         sound.begin_frame();
-        let clocks = (samples as i64 * SAMPLE / UNITS) as Clock + 448;
+        let clocks = (samples as i64 * NTSC.sample / NTSC.units) as Clock + 448;
         sound.run_to(sound.at + clocks, ALL, 0);
         sound.samples()[..samples].to_vec()
     }
@@ -526,7 +568,7 @@ mod tests {
 
     #[test]
     fn a_console_that_was_just_turned_on_is_silent() {
-        let mut sound = Sound::new();
+        let mut sound = Sound::new(false);
         let samples = play(&mut sound, 2000);
         assert!(samples[2..].iter().all(|s| s.abs() <= 400), "{:?}", &samples[..8]);
         assert!(samples[1500..].windows(2).all(|w| w[0].abs_diff(w[1]) <= 1));
@@ -534,7 +576,7 @@ mod tests {
 
     #[test]
     fn a_pulse_has_the_frequency_that_its_period_gives() {
-        let mut sound = Sound::new();
+        let mut sound = Sound::new(false);
         for (address, data) in [(0x4000, 0xbf), (0x4002, 0xfd), (0x4003, 0)] {
             sound.write(address, data);
         }
@@ -546,7 +588,7 @@ mod tests {
 
     #[test]
     fn a_triangle_is_an_octave_below_a_pulse_of_the_same_period() {
-        let mut sound = Sound::new();
+        let mut sound = Sound::new(false);
         for (address, data) in [(0x4008, 0xff), (0x400a, 0xfd), (0x400b, 0)] {
             sound.write(address, data);
         }
@@ -558,7 +600,7 @@ mod tests {
 
     #[test]
     fn the_steps_that_time_is_played_in_change_nothing() {
-        let (mut whole, mut parts) = (Sound::new(), Sound::new());
+        let (mut whole, mut parts) = (Sound::new(false), Sound::new(false));
         for sound in [&mut whole, &mut parts] {
             for (address, data) in [
                 (0x4000, 0x7f),
@@ -584,7 +626,7 @@ mod tests {
 
     #[test]
     fn a_sweep_down_never_goes_below_zero() {
-        let mut pulse = Pulse::NEW;
+        let mut pulse = Pulse::new(&NTSC);
         for (register, data) in [(2, 9), (3, 0), (1, 0x89)] {
             pulse.write(register, data);
         }

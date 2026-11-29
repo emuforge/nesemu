@@ -22,9 +22,9 @@ its problems here, and not to them.
 - **What is ported:**
   - the processor (`crates/nesemu-core/src/cpu.rs`), from
     `source/core/NstCpu.cpp` and `NstCpu.hpp`;
-  - the picture, for NTSC (`crates/nesemu-core/src/ppu.rs`, and its registers
+  - the picture, for NTSC and PAL (`crates/nesemu-core/src/ppu.rs`, and its registers
     in `console.rs`), from `source/core/NstPpu.cpp` and `NstPpu.hpp`;
-  - the sound unit, for NTSC (`crates/nesemu-core/src/apu.rs`, `sound.rs` and
+  - the sound unit, for NTSC and PAL (`crates/nesemu-core/src/apu.rs`, `sound.rs` and
     `console.rs`), from `source/core/NstApu.cpp` and `NstApu.hpp`;
   - the boards of mappers 1, 2, 3, 4, 5, 7, 9, 13, 18, 19, 34, 47, 66, 69, 118, 119
     and 206 (`crates/nesemu-core/src/boards.rs` and `boards/`),

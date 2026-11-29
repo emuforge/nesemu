@@ -2,20 +2,25 @@
 
 What works today, and what does not. `ROADMAP.md` says what comes next.
 
-It runs NTSC games with mappers 0, 1, 2, 3, 4, 5, 7, 9, 13, 18, 19, 34
+It runs NTSC and PAL games with mappers 0, 1, 2, 3, 4, 5, 7, 9, 13, 18, 19, 34
 (BNROM only), 47, 66, 69, 118, 119 and 206, with sound, as a library and
 in a standalone app. The base and its license are in `ATTRIBUTION.md`.
 
 - **Accuracy:** all 147 tests of AccuracyCoin (commit `fa5e1346`) pass, as they
   do on the base. They use mapper 0 and NTSC only. The run is not in CI yet.
+- **Regions:** NTSC and PAL, each with its own clock, lines, interrupts and sound.
+  The header chooses: PAL when an NES 2.0 header says that the game is for PAL
+  alone, and NTSC otherwise, so a PAL game with an old header runs as NTSC. No
+  setting changes it yet. Each kind of board has code of its own for PAL. A
+  savestate from one kind of console is refused by the other.
 - **Processor:** all 256 instructions, interrupts, and the base's timing of each
   access.
-- **Picture:** the exact version, one dot at a time, with its registers, for
-  NTSC. There is no fast version. The colours are those of the base's standard
+- **Picture:** the exact version, one dot at a time, with its registers. There is
+  no fast version. The colours are those of the base's standard
   decoder.
 - **Sound:** all five channels, at 48 kHz, and Namco 163's own. Its volume beside
   them is that of the base's core. No other cartridge's sound chip.
-- **Cartridges:** NROM, MMC1, MMC2, MMC5 (without its sound, which a console for
+- **Cartridges:** NROM (with memory on the cartridge when the header lists it), MMC1, MMC2, MMC5 (without its sound, which a console for
   the US does not play), UxROM, CNROM, CPROM, AxROM, BNROM, GxROM,
   DxROM, SS88006 (without its speech), Namco 163 and FME-7 (without a 5B's sound), and MMC3 with its variants MC-ACC, MMC6, TxSROM, TQROM and QJ. MMC6 is
   the only one with MMC3's revision A, as a header does not name it. BNROM, CPROM
@@ -43,7 +48,7 @@ in a standalone app. The base and its license are in `ATTRIBUTION.md`.
   them on a person's games.
 - **The reset button** is in the core (`Nes::reset`), and memory stays. The app's
   `Reset game` turns the console off and on.
-- **Not started:** every other mapper, PAL and Dendy, and the shared interface for
+- **Not started:** every other mapper, Dendy, and the shared interface for
   cores.
 
 ## Commandments not kept yet

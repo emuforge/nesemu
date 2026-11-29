@@ -122,8 +122,8 @@ fn known(
     if data::is_blocked(SYSTEM, game.id) {
         return Err("not run by any lab (forge's data::BLOCKED)");
     }
-    if Cartridge::read(&data).is_ok_and(|c| c.pal_only) {
-        return Err("only for PAL or Dendy, which are not emulated yet");
+    if Cartridge::read(&data).is_ok_and(|c| c.dendy) {
+        return Err("only for Dendy, which is not emulated yet");
     }
     Ok((data, Record::new(game)))
 }

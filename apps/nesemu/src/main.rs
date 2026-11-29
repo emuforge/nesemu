@@ -38,8 +38,6 @@ use args::{Command, Options};
 use controls::Controls;
 use settings::{CONTROLLERS, FULLSCREEN, QUIT, RESET, SHAPE, SHOW_FPS, Settings, VOLUME, VSYNC};
 
-/// 39375000 / 655171 frames a second.
-const FRAME: Duration = Duration::from_nanos(16_639_266);
 /// How often the menu looks for new gamepads while there are none.
 const NO_GAMEPAD: Duration = Duration::from_millis(100);
 /// How often a save that changed is written, in frames.
@@ -618,18 +616,19 @@ impl ApplicationHandler for App {
         }
         let now = Instant::now();
         if now >= self.next {
+            let frame = Duration::from_secs_f64(1.0 / self.nes.rate());
             self.poll_gamepads();
             if self.menu.is_open() {
                 self.refresh();
                 let gamepad = self.players.iter().any(Option::is_some);
-                self.next = now + if gamepad { FRAME } else { NO_GAMEPAD };
+                self.next = now + if gamepad { frame } else { NO_GAMEPAD };
             } else {
                 self.run_frame();
-                self.next += FRAME;
+                self.next += frame;
                 // After a long stop, it does not run fast to catch up.
-                if now > self.next + 2 * FRAME {
+                if now > self.next + 2 * frame {
                     self.late += 1;
-                    self.next = now + FRAME;
+                    self.next = now + frame;
                 }
             }
         }

@@ -8,6 +8,12 @@ use std::fmt;
 /// A cartridge's board. It is a type parameter of the console, so that each board gets code of
 /// its own with direct calls.
 pub trait Board: Clone + Send + 'static {
+    /// Whether it is in a PAL console. [`Pal`] makes it so.
+    const PAL: bool = false;
+    /// How long a cycle of the processor is, in master clocks.
+    const CYCLE: Clock = if Self::PAL { 16 } else { 12 };
+    /// How long a dot is, in master clocks.
+    const DOT: Clock = if Self::PAL { 5 } else { 4 };
     /// Whether the PPU has to keep up with each instruction, as the board watches its addresses.
     const WATCHES: bool = false;
     /// Whether the board counts the processor's cycles, and so has to see each instruction's end.
@@ -21,8 +27,8 @@ pub trait Board: Clone + Send + 'static {
     fn read(&mut self, _wires: &mut Wires, _address: u16) -> Option<u8> {
         None
     }
-    /// How far ahead of now the PPU has to be before this write, if the write can change what it
-    /// sees.
+    /// How many dots ahead of now the PPU has to be before this write, if the write can change
+    /// what it sees.
     #[inline(always)]
     fn before_write(&self, _now: Clock, _address: u16, _data: u8) -> Option<Clock> {
         None
@@ -128,9 +134,10 @@ pub struct Cartridge {
     pub battery: bool,
     /// The number of what players use, if the header says so.
     pub device: u8,
-    /// Whether the header says that it is only for PAL or Dendy consoles, which are not
-    /// emulated: it would run too fast, and could go wrong.
-    pub pal_only: bool,
+    /// Whether the header says that it is for PAL consoles alone.
+    pub pal: bool,
+    /// Whether the header says that it is for Dendy consoles alone, which are not emulated.
+    pub dendy: bool,
 }
 
 /// How large a ROM is, by its byte of the header and four more bits. They are its number of
@@ -193,7 +200,9 @@ impl Cartridge {
             (size(header[10]) + size(header[10] >> 4), size(header[11]) + size(header[11] >> 4))
         } else {
             // The old format hardly ever says how much there is, so it has 8 KiB unless it does.
-            (usize::from(header[8]).max(1) * 0x2000, 0x2000)
+            // NROM has none, unless there is a battery for it.
+            let least = usize::from(mapper != 0 || header[6] & 2 != 0);
+            (usize::from(header[8]).max(least) * 0x2000, 0x2000)
         };
         Ok(Self {
             mapper,
@@ -206,7 +215,8 @@ impl Cartridge {
             work,
             battery: header[6] & 2 != 0,
             device: if new { header[15] & 0x3f } else { 0 },
-            pal_only: new && header[12] & 1 != 0,
+            pal: new && header[12] & 3 == 1,
+            dendy: new && header[12] & 3 == 3,
         })
     }
 }
@@ -215,6 +225,91 @@ impl Cartridge {
 /// base's choice, and games that read them before they write them can show it: Lunar Pool adds
 /// what it reads to a number that it keeps.
 pub const NAMES_AT_POWER_ON: u8 = 0xff;
+
+/// A board in a PAL console. Each kind of board has code of its own for it, so that neither
+/// console's has to ask which one it is in.
+#[derive(Clone, Debug)]
+pub struct Pal<B>(pub B);
+
+impl<B: Board> Board for Pal<B> {
+    const PAL: bool = true;
+    const WATCHES: bool = B::WATCHES;
+    const COUNTS: bool = B::COUNTS;
+    const SEES_PPU: bool = B::SEES_PPU;
+
+    #[inline(always)]
+    fn program(&mut self, address: u16) -> u8 {
+        self.0.program(address)
+    }
+    #[inline(always)]
+    fn read(&mut self, wires: &mut Wires, address: u16) -> Option<u8> {
+        self.0.read(wires, address)
+    }
+    #[inline(always)]
+    fn before_write(&self, now: Clock, address: u16, data: u8) -> Option<Clock> {
+        self.0.before_write(now, address, data)
+    }
+    #[inline(always)]
+    fn write(&mut self, wires: &mut Wires, address: u16, data: u8) {
+        self.0.write(wires, address, data);
+    }
+    #[inline(always)]
+    fn pattern(&mut self, address: u16) -> u8 {
+        self.0.pattern(address)
+    }
+    fn write_pattern(&mut self, address: u16, data: u8) {
+        self.0.write_pattern(address, data);
+    }
+    #[inline(always)]
+    fn name(&mut self, address: u16) -> u8 {
+        self.0.name(address)
+    }
+    fn write_name(&mut self, address: u16, data: u8) {
+        self.0.write_name(address, data);
+    }
+    #[inline(always)]
+    fn address_changed(&mut self, wires: &mut Wires, address: u16, at: Clock) {
+        self.0.address_changed(wires, address, at);
+    }
+    #[inline(always)]
+    fn sprites_start(&mut self, wires: &mut Wires) {
+        self.0.sprites_start(wires);
+    }
+    #[inline(always)]
+    fn sprites_end(&mut self, wires: &mut Wires) {
+        self.0.sprites_end(wires);
+    }
+    fn see_ppu(&mut self, view: View) {
+        self.0.see_ppu(view);
+    }
+    fn needs_ppu(&self, now: Clock) -> bool {
+        self.0.needs_ppu(now)
+    }
+    fn mask_written(&mut self, on: bool) {
+        self.0.mask_written(on);
+    }
+    fn count_cycles(&mut self, wires: &mut Wires) {
+        self.0.count_cycles(wires);
+    }
+    fn add_sound(&mut self, now: Clock, samples: &mut [i16]) {
+        self.0.add_sound(now, samples);
+    }
+    fn end_frame(&mut self, frame: Clock) {
+        self.0.end_frame(frame);
+    }
+    fn reset(&mut self) {
+        self.0.reset();
+    }
+    fn state(&mut self, io: &mut StateIo) {
+        self.0.state(io);
+    }
+    fn battery(&self) -> Option<&[u8]> {
+        self.0.battery()
+    }
+    fn battery_mut(&mut self) -> Option<&mut [u8]> {
+        self.0.battery_mut()
+    }
+}
 
 /// NROM, mapper 0: 8, 16 or 32 KiB of program, and 8 KiB of patterns.
 #[derive(Clone, Debug)]
@@ -310,13 +405,17 @@ mod tests {
     }
 
     #[test]
-    fn only_a_new_header_says_that_a_game_is_only_for_pal_or_dendy() {
-        for (format, timing, pal_only) in
-            [(8, 0, false), (8, 1, true), (8, 2, false), (8, 3, true), (0, 1, false)]
-        {
+    fn only_a_new_header_says_that_a_game_is_for_pal_or_dendy_alone() {
+        for (format, timing, only) in [
+            (8, 0, (false, false)),
+            (8, 1, (true, false)),
+            (8, 2, (false, false)),
+            (8, 3, (false, true)),
+            (0, 1, (false, false)),
+        ] {
             let mut game = file(1, 1, [0, format]);
             game[12] = timing;
-            assert_eq!(Cartridge::read(&game).map(|c| c.pal_only), Ok(pal_only));
+            assert_eq!(Cartridge::read(&game).map(|c| (c.pal, c.dendy)), Ok(only));
         }
     }
 

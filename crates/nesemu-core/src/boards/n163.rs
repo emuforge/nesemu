@@ -7,7 +7,7 @@ use super::Memory;
 use super::counters::Cycles;
 use crate::board::{Board, Cartridge, LoadError};
 use crate::cpu::{Clock, IrqSource, Wires};
-use crate::sound::{Blocker, RATE, SAMPLE, UNITS};
+use crate::sound::{Blocker, RATE, Timing};
 use forge_state::{StateIo, Stateful};
 
 /// From here on, a bank of a name table is one of the console's.
@@ -15,7 +15,10 @@ const CONSOLES: u8 = 0xe0;
 
 /// How far a sample goes, where a channel's turn is `1 << 20`. A channel has one each 15 cycles
 /// of the processor. The two bits more are those that a phase has more than the chip's.
-const STEP: u32 = ((236_250_000u64 << 22) / (RATE as u64 * 15 * 12 * 11)) as u32;
+const fn step(pal: bool) -> u32 {
+    let [clock, divider] = if pal { [212_813_700, 16 * 8] } else { [236_250_000, 12 * 11] };
+    ((clock << 22) / (RATE as u64 * 15 * divider)) as u32
+}
 
 #[derive(Clone, Copy, Debug, Default)]
 struct Channel {
@@ -28,6 +31,9 @@ forge_state::state_fields!(Channel { timer, phase });
 /// The chip's memory, and what it plays.
 #[derive(Clone, Debug)]
 struct Waves {
+    /// These are the console's, and never change.
+    timing: &'static Timing,
+    step: u32,
     /// Waves, and then eight registers for each channel.
     memory: [u8; 0x80],
     address: u8,
@@ -52,8 +58,10 @@ fn wave_length(register: u8) -> u32 {
 }
 
 impl Waves {
-    fn new() -> Self {
+    fn new(pal: bool) -> Self {
         Self {
+            timing: Timing::of(pal),
+            step: step(pal),
             memory: [0; 0x80],
             address: 0,
             steps: true,
@@ -84,10 +92,10 @@ impl Waves {
     /// Plays up to this moment, in step with the console's own sound.
     fn run_to(&mut self, at: Clock) {
         if at > self.at {
-            self.done += i64::from(at - self.at) * UNITS;
+            self.done += i64::from(at - self.at) * self.timing.units;
             self.at = at;
-            while self.done >= SAMPLE {
-                self.done -= SAMPLE;
+            while self.done >= self.timing.sample {
+                self.done -= self.timing.sample;
                 let level = if self.off { 0 } else { self.level() };
                 let sample = self.blocker.apply(level);
                 self.samples.push(sample);
@@ -109,7 +117,7 @@ impl Waves {
                 continue;
             }
             let channel = &mut self.channels[i];
-            let time = channel.timer + STEP;
+            let time = channel.timer + self.step;
             channel.phase = (channel.phase + time / turns * frequency) % wave_length(registers[4]);
             channel.timer = time % turns;
             let at = (u32::from(registers[6]) + (channel.phase >> 18)) as u8;
@@ -139,7 +147,7 @@ impl N163 {
     pub fn new(cartridge: &Cartridge) -> Result<Self, LoadError> {
         let memory = Memory::new(cartridge)?;
         let names = memory.name_banks.map(|bank| CONSOLES | bank & 1);
-        Ok(Self { memory, names, count: 0, cycles: Cycles::ON, waves: Waves::new() })
+        Ok(Self { memory, names, count: 0, cycles: Cycles::ON, waves: Waves::new(cartridge.pal) })
     }
 
     /// Where an address is in the patterns, if this name table is there.
@@ -259,8 +267,8 @@ impl Board for N163 {
     }
     fn reset(&mut self) {
         self.cycles = Cycles::ON;
-        let Waves { memory, off, .. } = self.waves;
-        self.waves = Waves { memory, off, ..Waves::new() };
+        let Waves { timing, step, memory, off, .. } = self.waves;
+        self.waves = Waves { timing, step, memory, off, ..Waves::new(false) };
     }
     fn state(&mut self, io: &mut StateIo) {
         self.memory.state(io);
@@ -270,7 +278,7 @@ impl Board for N163 {
         self.waves.state(io);
         let waves = &self.waves;
         let channels = waves.channels.iter().all(|c| c.timer < 8 << 20 && c.phase < wave_length(0));
-        if !channels || waves.address > 0x7f || !(0..SAMPLE).contains(&waves.done) {
+        if !channels || waves.address > 0x7f || !(0..waves.timing.sample).contains(&waves.done) {
             io.fail("the Namco 163 cannot be like this");
         }
     }

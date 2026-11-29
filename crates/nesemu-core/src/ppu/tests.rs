@@ -1,5 +1,5 @@
 use super::*;
-use crate::cpu::Cpu;
+use crate::cpu::{CYCLE, Cpu};
 
 /// Pattern memory whose tile 1 is solid, and name tables that can be written.
 #[derive(Clone)]
@@ -37,7 +37,7 @@ struct Test {
 impl Test {
     /// A PPU whose first frame, the one after power-on, is over.
     fn new() -> Self {
-        let wires = Cpu::new(Box::new([0; 0x800]), FRAME).wires;
+        let wires = Cpu::new(Box::new([0; 0x800]), FRAME, [CYCLE, DOT]).wires;
         let mut t =
             Self { ppu: Ppu::new(), wires, board: Plain { names: [0; 0x1000], changes: 0 } };
         t.ppu.palette = std::array::from_fn(|i| i as u8);

@@ -14,7 +14,7 @@ use crate::{
     cpu::{Clock, NEVER, Wires},
 };
 
-/// Master clocks in one dot.
+/// Master clocks in one dot of an NTSC console. [`Board::DOT`] is this console's.
 pub const DOT: Clock = 4;
 /// Dots in a line.
 pub const LINE: Clock = 341;
@@ -28,16 +28,31 @@ const PRE_RENDER: i32 = -1;
 /// The lines after the last one that is drawn.
 const VBLANK: i32 = 240;
 
-// A frame starts with vertical blanking, so the pre-render line starts after 20 lines. An odd
-// frame in which something is drawn is a dot shorter.
+// A frame starts with vertical blanking, so the pre-render line starts after 20 lines, or 70 on
+// PAL. An odd frame in which something is drawn is a dot shorter, but not on PAL.
+/// When vertical blanking ends on an NTSC console.
+pub const VBLANK_END: Clock = vblank_end(false);
+/// How long a frame of an NTSC console is.
+pub const FRAME: Clock = frame(false);
+
 /// When vertical blanking ends.
-pub const VBLANK_END: Clock = 20 * LINE * DOT;
+pub const fn vblank_end(pal: bool) -> Clock {
+    if pal { 70 * LINE * 5 } else { 20 * LINE * 4 }
+}
+
 /// How long a frame is.
-pub const FRAME: Clock = 262 * LINE * DOT;
-/// How long the first frame after power-on is.
-const BOOT_FRAME: Clock = (240 * LINE + 312) * DOT;
-/// When registers start to listen, in the frame after the first.
-const REGISTERS_LISTEN: Clock = (260 * LINE + 314) * DOT - BOOT_FRAME;
+pub const fn frame(pal: bool) -> Clock {
+    if pal { 312 * LINE * 5 } else { 262 * LINE * 4 }
+}
+
+/// Whether a frame can be this long. No length is both consoles'.
+pub fn is_frame(pal: bool, clocks: Clock) -> bool {
+    let (full, dot) = (frame(pal), if pal { 5 } else { 4 });
+    clocks == full || clocks == BOOT_FRAME * dot || !pal && clocks == full - dot
+}
+
+/// How long the first frame after power-on is, in dots.
+const BOOT_FRAME: Clock = 240 * LINE + 312;
 
 // Where the PPU is, when that is not a dot of a line from 0 to 340. The pre-render line has its
 // first 320 dots here, so that they cannot be taken for a line that is drawn.
@@ -387,8 +402,8 @@ impl Ppu {
 
     /// Where the PPU is, in master clocks since the frame began.
     #[inline(always)]
-    pub fn position(&self) -> Clock {
-        (self.line_start + self.dot) * DOT
+    pub fn position<B: Board>(&self) -> Clock {
+        (self.line_start + self.dot) * B::DOT
     }
 
     /// The dot that it is on.
@@ -397,17 +412,27 @@ impl Ppu {
     }
 
     /// Turns a moment into a dot of the line that the PPU is on. It can be in another line.
-    pub fn dot_at(&self, at: Clock) -> Clock {
-        (at / DOT).wrapping_sub(self.line_start)
+    pub fn dot_at<B: Board>(&self, at: Clock) -> Clock {
+        Self::dots::<B>(at).wrapping_sub(self.line_start)
+    }
+
+    /// How many dots there are in this time. The base rounds it up on PAL, where a cycle is not a
+    /// whole number of dots.
+    #[inline(always)]
+    fn dots<B: Board>(at: Clock) -> Clock {
+        if B::PAL { at.div_ceil(B::DOT) } else { at / B::DOT }
     }
 
     /// Starts a frame, and says how long it is.
     pub fn begin_frame(&mut self, wires: &mut Wires) {
-        self.odd = !self.odd;
+        let pal = wires.is_pal();
+        // Only an NTSC console has odd frames.
+        self.odd = !pal && !self.odd;
         self.target = 0;
+        let boot = BOOT_FRAME * wires.dot;
         let (at, frame) =
-            if self.dot == PRE { (VBLANK_END, FRAME) } else { (BOOT_FRAME, BOOT_FRAME) };
-        self.line_start = (at / DOT).wrapping_sub(self.dot);
+            if self.dot == PRE { (vblank_end(pal), frame(pal)) } else { (boot, boot) };
+        self.line_start = (at / wires.dot).wrapping_sub(self.dot);
         self.count = at;
         wires.set_frame(frame);
     }
@@ -424,7 +449,7 @@ impl Ppu {
     #[inline(always)]
     pub fn run_to<B: Board>(&mut self, wires: &mut Wires, board: &mut B, at: Clock) {
         if self.count < at {
-            self.count = (at / DOT).wrapping_sub(self.line_start);
+            self.count = self.dot_at::<B>(at);
             self.run(wires, board);
         }
     }
@@ -489,7 +514,7 @@ impl Ppu {
     pub fn open<B: Board>(&mut self, wires: &mut Wires, board: &mut B, address: u16) {
         self.bus.address = address;
         self.bus.latch = address as u8;
-        board.address_changed(wires, address, self.position());
+        board.address_changed(wires, address, self.position::<B>());
     }
 
     #[inline(always)]
@@ -693,10 +718,11 @@ impl Ppu {
     }
 
     /// The line that sprites are fetched for. The chip compares only its low eight bits, so the
-    /// pre-render line, 261, is line 5.
+    /// pre-render line, 261, is line 5, or 55 on PAL, where it is 311.
     #[inline(always)]
-    fn sprite_line(&self) -> u32 {
-        if self.line == PRE_RENDER { 261 & 0xff } else { self.line as u32 }
+    fn sprite_line<B: Board>(&self) -> u32 {
+        let pre_render = if B::PAL { 311 } else { 261 };
+        if self.line == PRE_RENDER { pre_render & 0xff } else { self.line as u32 }
     }
 
     /// Where the pattern of a sprite that is not there is fetched.
@@ -704,10 +730,10 @@ impl Ppu {
         if self.ctrl & (ctrl::SPRITE_TABLE | ctrl::TALL) != 0 { 0x1ff0 } else { 0x0ff0 }
     }
 
-    fn sprite_address(&self, sprite: [u8; 4]) -> u16 {
+    fn sprite_address<B: Board>(&self, sprite: [u8; 4]) -> u16 {
         let [y, tile, attributes, _] = sprite;
         let flip = if attributes & 0x80 != 0 { 0xf } else { 0 };
-        let row = self.sprite_line().wrapping_sub(u32::from(y)) as u16 ^ flip;
+        let row = self.sprite_line::<B>().wrapping_sub(u32::from(y)) as u16 ^ flip;
         let base = if self.ctrl & ctrl::TALL != 0 {
             u16::from(tile & 1) << 12 | u16::from(tile & 0xfe) << 4 | (row & 8) << 1
         } else {
@@ -829,7 +855,7 @@ impl Ppu {
                 Next::Frame => return,
             }
         }
-        self.count = self.position();
+        self.count = self.position::<B>();
     }
 
     /// The start of vertical blanking, and the end of the first frame after power-on.
@@ -860,7 +886,9 @@ impl Ppu {
                 self.dot = PRE;
                 self.count = NEVER;
                 if self.listens_at != 0 {
-                    self.listens_at = REGISTERS_LISTEN;
+                    // Registers listen again after this much of the second frame.
+                    let lines = if wires.is_pal() { 310 } else { 260 };
+                    self.listens_at = (lines * LINE + 314 - BOOT_FRAME) * wires.dot;
                 }
                 Next::Frame
             }
@@ -1033,7 +1061,7 @@ impl Ppu {
                 let address = if slot * 4 >= self.sprites.used {
                     self.no_sprite_address()
                 } else {
-                    self.sprite_address(self.second_sprite())
+                    self.sprite_address::<B>(self.second_sprite())
                 };
                 self.open(wires, board, address);
                 if self.line == 238 && self.dot == 316 {
@@ -1084,7 +1112,7 @@ impl Ppu {
         let slot = (dot.wrapping_sub(256) >> 3) as usize & 7;
         let sprite = [0, 1, 2, 3].map(|i| self.second_oam[slot * 4 + i]);
         let found = slot * 4 < self.sprites.used
-            && self.sprite_line().wrapping_sub(u32::from(sprite[0])) < self.sprite_height;
+            && self.sprite_line::<B>().wrapping_sub(u32::from(sprite[0])) < self.sprite_height;
         match (dot & 6, dot < 256) {
             (0, _) | (2, false) => self.open_name(wires, board),
             (2, true) => self.open_attribute(wires, board),
@@ -1094,7 +1122,7 @@ impl Ppu {
             }
             (4, false) => {
                 let address =
-                    if found { self.sprite_address(sprite) } else { self.no_sprite_address() };
+                    if found { self.sprite_address::<B>(sprite) } else { self.no_sprite_address() };
                 self.open(wires, board, address);
                 if found {
                     self.bus.pattern = u16::from(self.fetch_pattern(board));

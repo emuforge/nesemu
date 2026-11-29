@@ -13,8 +13,6 @@ use nesemu_core::ppu::{HEIGHT, WIDTH};
 
 use crate::record::Record;
 
-/// Frames a second: 39375000 / 655171.
-const RATE: f64 = 39_375_000.0 / 655_171.0;
 /// How often it looks at the picture, in frames.
 const LOOK_EVERY: u32 = 30;
 /// Pictures further apart than this are different scenes, as in xbemu's lab.
@@ -116,12 +114,13 @@ pub fn play(game: &[u8], seconds: u64, folder: &Path, record: &mut Record) -> Re
     let colors = palette::colors();
     let mut rgb = vec![0; WIDTH * HEIGHT * 3];
     let (mut seen, mut first) = (Vec::<Print>::new(), None);
-    let frames = (seconds as f64 * RATE) as u32;
+    let rate = nes.rate();
+    let frames = (seconds as f64 * rate) as u32;
     record.outcome = Outcome::Running;
     for frame in 1..=frames {
         let since = first.map_or(0, |first| frame - first);
         nes.run_frame(input(since, frame > frames / 2));
-        record.seconds = f64::from(frame) / RATE;
+        record.seconds = f64::from(frame) / rate;
         if nes.is_jammed() {
             record.outcome = Outcome::Fatal;
             record.why = "an instruction stopped the processor".into();
@@ -144,6 +143,13 @@ pub fn play(game: &[u8], seconds: u64, folder: &Path, record: &mut Record) -> Re
             }
             seen.push(print);
         }
+    }
+    // One colour is no picture, and the stage says so. It is still what the game shows.
+    if seen.is_empty() && frames != 0 {
+        for (out, &dot) in rgb.as_chunks_mut::<3>().0.iter_mut().zip(nes.picture()) {
+            *out = colors[usize::from(dot & 511)];
+        }
+        write_picture(&scene(folder, 0), &rgb)?;
     }
     record.scenes = u32::try_from(seen.len()).unwrap_or(u32::MAX);
     Ok(())
@@ -179,11 +185,12 @@ mod tests {
     }
 
     #[test]
-    fn a_game_that_shows_nothing_runs_and_has_no_picture() {
+    fn a_game_that_shows_one_colour_runs_and_is_shown_but_that_is_not_a_picture() {
         // JMP to itself.
         let (record, kept) = played("nothing", &game(&[0x4c, 0x00, 0xc0], 0));
         let run = record.run();
-        assert_eq!((run.outcome, run.stage, kept), (Outcome::Running, Stage::Nothing, 0));
+        assert_eq!((run.outcome, run.stage, kept), (Outcome::Running, Stage::Nothing, 1));
+        assert_eq!(run.scenes, 0);
         assert!((1.9..=2.0).contains(&run.seconds));
     }
 

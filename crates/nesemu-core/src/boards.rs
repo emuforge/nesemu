@@ -6,8 +6,7 @@
 //! `NstTimer.hpp` (`ATTRIBUTION.md`).
 
 use crate::board::{Board, Cartridge, LoadError, NAMES_AT_POWER_ON};
-use crate::cpu::{CYCLE, Clock, IrqSource, Wires};
-use crate::ppu::DOT;
+use crate::cpu::{Clock, IrqSource, Wires};
 use forge_state::{StateIo, Stateful};
 
 pub mod counters;
@@ -321,6 +320,17 @@ impl<M: Mapper> Board for Banked<M> {
     }
 }
 
+/// NROM, mapper 0, with memory on the cartridge, as Family BASIC has. Nothing changes its banks.
+#[derive(Clone, Copy, Debug)]
+pub struct NromWork;
+
+impl Mapper for NromWork {
+    fn before_write(&self, _now: Clock, _address: u16, _data: u8) -> Option<Clock> {
+        None
+    }
+    fn write(&mut self, _: &mut Memory, _: &mut Wires, _: u16, _: u8) {}
+}
+
 /// UxROM, mapper 2: the first 16 KiB of program changes, and the last is the last bank.
 #[derive(Clone, Copy, Debug)]
 pub struct Uxrom;
@@ -357,7 +367,7 @@ impl Mapper for Axrom {
         memory.name_banks = [0; 4];
     }
     fn before_write(&self, _now: Clock, _address: u16, _data: u8) -> Option<Clock> {
-        Some(DOT)
+        Some(1)
     }
     fn write(&mut self, memory: &mut Memory, _wires: &mut Wires, address: u16, data: u8) {
         let data = memory.written(address, data);
@@ -437,7 +447,7 @@ impl Mapper for Mmc2 {
     fn before_write(&self, _now: Clock, address: u16, _data: u8) -> Option<Clock> {
         match address {
             0xb000..0xf000 => Some(0),
-            0xf000.. => Some(DOT),
+            0xf000.. => Some(1),
             _ => None,
         }
     }
@@ -565,13 +575,13 @@ impl Mapper for Mmc1 {
         if now < self.ready_at {
             None
         } else if data & 0x80 != 0 {
-            (self.registers[0] & 0x0c != 0x0c).then_some(DOT)
+            (self.registers[0] & 0x0c != 0x0c).then_some(1)
         } else {
             let register = usize::from(address >> 13 & 3);
             let changes =
                 self.bits == 4 && self.registers[register] != self.buffer | (data & 1) << 4;
             // Only the control register changes the name tables. The last one is the program's.
-            changes.then_some([Some(DOT), Some(0), Some(0), None][register]).flatten()
+            changes.then_some([Some(1), Some(0), Some(0), None][register]).flatten()
         }
     }
     fn write(&mut self, memory: &mut Memory, wires: &mut Wires, address: u16, data: u8) {
@@ -579,7 +589,7 @@ impl Mapper for Mmc1 {
             return;
         }
         if data & 0x80 != 0 {
-            self.ready_at = wires.now + 2 * CYCLE;
+            self.ready_at = wires.now + 2 * wires.cycle;
             self.buffer = 0;
             self.bits = 0;
             self.registers[0] |= 0x0c;
@@ -608,8 +618,8 @@ impl Mapper for Mmc1 {
 
 forge_state::state_fields!(Mmc1 { registers, buffer, bits, ready_at });
 
-/// How long the PPU's address line 12 has to wait since it last rose, to count again.
-const FILTER: Clock = 16 * DOT;
+/// How many dots the PPU's address line 12 has to wait since it last rose, to count again.
+const FILTER: Clock = 16;
 
 /// The boards and chips that are MMC3 with something changed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -634,7 +644,7 @@ pub struct Mmc3 {
     line: bool,
     /// When a rise of the line counts again.
     counts_at: Clock,
-    /// How long the line has to wait for that. It is the chip's, and never changes.
+    /// How many dots the line has to wait for that. It is the chip's, and never changes.
     filter: Clock,
     /// Whether it interrupts again each time that it counts from 0 to 0. Revision A does not.
     /// It is the chip's, and never changes.
@@ -663,7 +673,7 @@ impl Mmc3 {
         extra: 0,
     };
     /// MC-ACC, submapper 3: Acclaim's own chip. Its line has to wait longer.
-    pub const MC_ACC: Self = Self { filter: 39 * DOT, ..Self::NEW };
+    pub const MC_ACC: Self = Self { filter: 39, ..Self::NEW };
     /// TxSROM, mapper 118: the highest bit of a pattern bank chooses a name table.
     pub const TXSROM: Self = Self { kind: Kind::Txsrom, ..Self::NEW };
     /// TQROM, mapper 119: there is memory for patterns too, and a bit of each bank chooses it.
@@ -742,7 +752,7 @@ impl Mapper for Mmc3 {
         match address & 0xe001 {
             0x8000 => ((self.control ^ data) & 0x80 != 0).then_some(0),
             0x8001 => (self.control & 7 < 6).then_some(0),
-            0xa000 => Some(DOT),
+            0xa000 => Some(1),
             0xa001 => None,
             _ => Some(0),
         }
@@ -793,7 +803,7 @@ impl Mapper for Mmc3 {
             return;
         }
         let counts = at >= self.counts_at;
-        self.counts_at = at + self.filter;
+        self.counts_at = at + self.filter * wires.dot;
         if !counts {
             return;
         }
@@ -841,6 +851,8 @@ forge_state::state_fields!(Mmc3 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cpu::CYCLE;
+    use crate::ppu::DOT;
 
     /// A cartridge whose every 8 KiB of program, and 1 KiB of patterns, is full of its number.
     pub fn cartridge(program: usize, patterns: usize) -> Cartridge {
@@ -856,12 +868,13 @@ mod tests {
             work: 0x2000,
             battery: true,
             device: 0,
-            pal_only: false,
+            pal: false,
+            dendy: false,
         }
     }
 
     pub fn wires() -> Wires {
-        crate::cpu::Cpu::new(Box::new([0; 0x800]), 1000).wires
+        crate::cpu::Cpu::new(Box::new([0; 0x800]), 1000, [CYCLE, DOT]).wires
     }
 
     pub fn programs<M: Mapper>(board: &mut Banked<M>) -> [u8; 4] {
@@ -912,7 +925,7 @@ mod tests {
             board.address_changed(w, 0, at + 1);
         };
         rise(&mut w, 1000);
-        rise(&mut w, 1000 + FILTER - 1);
+        rise(&mut w, 1000 + FILTER * DOT - 1);
         rise(&mut w, 3000);
         assert_eq!(w.irq_low(), 0);
         rise(&mut w, 5000);

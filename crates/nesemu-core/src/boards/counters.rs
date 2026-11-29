@@ -4,12 +4,11 @@
 //! (`ATTRIBUTION.md`).
 
 use super::{HORIZONTAL, Mapper, Memory, Names, VERTICAL};
-use crate::cpu::{CYCLE, Clock, IrqSource, Wires};
-use crate::ppu::DOT;
+use crate::cpu::{Clock, IrqSource, Wires};
 use forge_state::{StateIo, Stateful};
 
-/// How long after the cycle that it is due to an interrupt is there.
-const SETUP: Clock = 2 * CYCLE;
+/// How many cycles after the one that it is due to an interrupt is there.
+const SETUP: Clock = 2;
 
 /// Which cycles were counted.
 #[derive(Clone, Copy, Debug)]
@@ -27,9 +26,9 @@ impl Cycles {
     pub fn run(&mut self, wires: &mut Wires, mut count: impl FnMut() -> bool) {
         while self.next <= wires.now {
             if self.on && count() {
-                wires.irq(IrqSource::Cartridge, self.next + SETUP);
+                wires.irq(IrqSource::Cartridge, self.next + SETUP * wires.cycle);
             }
-            self.next += CYCLE;
+            self.next += wires.cycle;
         }
     }
 
@@ -84,7 +83,7 @@ impl Mapper for Fme7 {
     fn before_write(&self, _now: Clock, address: u16, _data: u8) -> Option<Clock> {
         match (address, self.command & 15) {
             (0xa000..0xc000, 0..8) => Some(0),
-            (0xa000..0xc000, 12) => Some(DOT),
+            (0xa000..0xc000, 12) => Some(1),
             _ => None,
         }
     }
@@ -192,7 +191,7 @@ impl Mapper for Ss88006 {
     fn before_write(&self, _now: Clock, address: u16, _data: u8) -> Option<Clock> {
         match address & 0xf003 {
             0xa000..0xe000 => Some(0),
-            0xf002 => Some(DOT),
+            0xf002 => Some(1),
             _ => None,
         }
     }
@@ -263,6 +262,7 @@ mod tests {
     use super::super::tests::{cartridge, programs, wires};
     use super::super::{Banked, Board};
     use super::*;
+    use crate::cpu::CYCLE;
 
     /// How many cycles after now the board interrupts.
     fn interrupts_after<M: Mapper>(board: &mut Banked<M>, w: &mut Wires) -> u32 {

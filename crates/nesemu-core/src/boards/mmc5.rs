@@ -8,7 +8,7 @@
 use super::Memory;
 use crate::board::{Board, Cartridge, LoadError};
 use crate::cpu::{Clock, IrqSource, NEVER, Wires};
-use crate::ppu::{DOT, LINE, VBLANK_END, View};
+use crate::ppu::{LINE, View, vblank_end};
 use forge_state::{StateIo, Stateful};
 
 /// Interrupts may be asked for.
@@ -162,6 +162,9 @@ pub struct Mmc5 {
     sources: [Source; 4],
     /// What the PPU was like when it was last looked at.
     view: View,
+    /// How long a dot is, and when vertical blanking ends. They are the console's.
+    dot: Clock,
+    vblank_end: Clock,
 }
 
 impl Mmc5 {
@@ -173,6 +176,8 @@ impl Mmc5 {
             r: Registers::new(),
             sources: [Source::Program; 4],
             view: View::default(),
+            dot: if cartridge.pal { 5 } else { 4 },
+            vblank_end: vblank_end(cartridge.pal),
         };
         board.update_programs();
         board.show_a();
@@ -483,7 +488,7 @@ impl Board for Mmc5 {
     fn needs_ppu(&self, now: Clock) -> bool {
         // What is left of the last line has to be drawn before the picture ends.
         self.r.phase == LINES && self.r.next <= now && {
-            let lines = (now - self.r.next) / (LINE * DOT) + 1;
+            let lines = (now - self.r.next) / (LINE * self.dot) + 1;
             Clock::from(self.r.line) + lines >= 240
         }
     }
@@ -493,13 +498,13 @@ impl Board for Mmc5 {
             let r = &mut self.r;
             match r.phase {
                 BLANK => {
-                    r.next = VBLANK_END;
+                    r.next = self.vblank_end;
                     r.phase = PRE_RENDER;
                     continue;
                 }
                 PRE_RENDER => {
                     r.count = r.count.wrapping_add(on.into());
-                    r.next -= if self.view.short { DOT } else { 0 };
+                    r.next -= if self.view.short { self.dot } else { 0 };
                     r.phase = FIRST;
                 }
                 FIRST => {
@@ -533,7 +538,7 @@ impl Board for Mmc5 {
                     }
                 }
             }
-            self.r.next += LINE * DOT;
+            self.r.next += LINE * self.dot;
         }
     }
     fn mask_written(&mut self, on: bool) {
@@ -607,6 +612,7 @@ impl Board for Mmc5 {
 mod tests {
     use super::super::tests::{cartridge, wires};
     use super::*;
+    use crate::ppu::{DOT, VBLANK_END};
 
     const ON: View = View { on: true, tall: true, blank: false, visible: true, short: false };
 
