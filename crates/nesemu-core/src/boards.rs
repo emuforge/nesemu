@@ -17,6 +17,7 @@ pub mod konami;
 pub mod latches;
 pub mod mmc5;
 pub mod n163;
+pub mod shared;
 pub mod vrc5;
 pub mod vrc6;
 
@@ -220,6 +221,9 @@ pub trait Mapper: Clone + Send + 'static {
     const WATCHES: bool = false;
     /// Whether the board counts the processor's cycles.
     const COUNTS: bool = false;
+    /// Whether the board has any of what is asked at each read, and so needs code of its own:
+    /// `program_read`, `name_in_patterns` and `pattern_read`.
+    const READS: bool = false;
     /// Sets the banks that are seen when the console is turned on.
     fn power_on(&mut self, _memory: &mut Memory) {}
     /// See [`Board::before_write`].
@@ -487,6 +491,8 @@ impl Mmc2 {
 }
 
 impl Mapper for Mmc2 {
+    const READS: bool = true;
+
     fn power_on(&mut self, memory: &mut Memory) {
         memory.map_program(0, 4, usize::MAX);
         if self.mmc4 {

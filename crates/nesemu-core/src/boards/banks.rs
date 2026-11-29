@@ -297,6 +297,8 @@ impl<const DCS: bool> Sunsoft4<DCS> {
 }
 
 impl<const DCS: bool> Mapper for Sunsoft4<DCS> {
+    const READS: bool = true;
+
     fn power_on(&mut self, memory: &mut Memory) {
         memory.name_banks = VERTICAL;
         if DCS {

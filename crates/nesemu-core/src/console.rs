@@ -16,9 +16,12 @@ use crate::{
     boards::latches::Latch,
     boards::mmc5::Mmc5,
     boards::n163::N163,
+    boards::shared::Shared,
     boards::vrc5::Vrc5,
     boards::vrc6::Vrc6,
-    boards::{Axrom, Banked, Bnrom, Cnrom, Cprom, Dxrom, Gxrom, Mmc1, Mmc2, Mmc3, NromWork, Uxrom},
+    boards::{
+        Axrom, Banked, Bnrom, Cnrom, Cprom, Dxrom, Gxrom, Mapper, Mmc1, Mmc2, Mmc3, NromWork, Uxrom,
+    },
     cpu::{Bus, Clock, Cpu, NEVER, Wires},
     input::{Controllers, Input, Pad, Ports},
     ppu::{self, HEIGHT, LINE, Ppu, WIDTH, ctrl, mask, status, vblank_end},
@@ -884,6 +887,9 @@ pub trait Nes: Send {
     fn rate(&self) -> f64 {
         if self.is_pal() { 53_203_425.0 / 1_063_920.0 } else { 39_375_000.0 / 655_171.0 }
     }
+    /// What is saved, as a number that changes when that does.
+    #[cfg(test)]
+    fn shape(&mut self) -> u64;
     /// See [`Console::reset`].
     fn reset(&mut self);
     /// See [`Cpu::is_jammed`].
@@ -916,6 +922,12 @@ impl<B: Board> Nes for Console<B> {
     }
     fn is_pal(&self) -> bool {
         B::PAL
+    }
+    #[cfg(test)]
+    fn shape(&mut self) -> u64 {
+        let mut io = StateIo::probe();
+        self.state(&mut io);
+        io.shape_hash()
     }
     fn reset(&mut self) {
         Console::reset(self);
@@ -981,11 +993,22 @@ pub fn load(file: &[u8], ram_fill: u8) -> Result<Box<dyn Nes>, LoadError> {
             Box::new(Console::new(board, ram_fill))
         }
     }
+    fn rare<M: Mapper>(
+        c: &Cartridge,
+        mapper: M,
+        made: (bool, u8),
+    ) -> Result<Box<dyn Nes>, LoadError> {
+        Ok(if M::COUNTS {
+            on(Banked::new(c, Shared::<true>::new(mapper))?, made)
+        } else {
+            on(Banked::new(c, Shared::<false>::new(mapper))?, made)
+        })
+    }
     let c = Cartridge::read(file)?;
     let controllers = Controllers::of(c.device);
     let made = (c.pal, ram_fill);
     let mut nes = match (c.mapper, c.submapper) {
-        (0, _) if c.work != 0 => on(Banked::new(&c, NromWork)?, made),
+        (0, _) if c.work != 0 => rare(&c, NromWork, made)?,
         (0, _) => on(Nrom::new(&c)?, made),
         (1, _) => on(Banked::new(&c, Mmc1::NEW)?, made),
         (2, _) => on(Banked::new(&c, Uxrom)?, made),
@@ -1000,38 +1023,38 @@ pub fn load(file: &[u8], ram_fill: u8) -> Result<Box<dyn Nes>, LoadError> {
         (13, _) => {
             // The old format cannot say that there are 16 KiB.
             let c = Cartridge { pattern_ram: 0x4000, ..c };
-            on(Banked::new(&c, Cprom)?, made)
+            rare(&c, Cprom, made)?
         }
-        (18, _) => on(Banked::new(&c, Ss88006::NEW)?, made),
+        (18, _) => rare(&c, Ss88006::NEW, made)?,
         (19, _) => on(N163::new(&c)?, made),
-        (24 | 26, _) => on(Banked::new(&c, Vrc6::new(c.mapper, c.pal))?, made),
-        (22, _) => on(Banked::new(&c, Vrc24::VRC2A)?, made),
-        (23, 0 | 3) => on(Banked::new(&c, Vrc24::VRC2B)?, made),
+        (24 | 26, _) => rare(&c, Vrc6::new(c.mapper, c.pal), made)?,
+        (22, _) => rare(&c, Vrc24::VRC2A, made)?,
+        (23, 0 | 3) => rare(&c, Vrc24::VRC2B, made)?,
         (21 | 23 | 25, submapper) => {
             let chip = Vrc24::<true>::of(c.mapper, submapper);
-            on(Banked::new(&c, chip.ok_or(LoadError::Mapper(c.mapper))?)?, made)
+            rare(&c, chip.ok_or(LoadError::Mapper(c.mapper))?, made)?
         }
-        (32, 1) => on(Banked::new(&c, G101::ONE_SCREEN)?, made),
-        (32, _) => on(Banked::new(&c, G101::NEW)?, made),
-        (33, _) => on(Banked::new(&c, Tc0190::<false>::NEW)?, made),
+        (32, 1) => rare(&c, G101::ONE_SCREEN, made)?,
+        (32, _) => rare(&c, G101::NEW, made)?,
+        (33, _) => rare(&c, Tc0190::<false>::NEW, made)?,
         // With patterns, it is another board.
-        (34, _) if c.patterns.is_empty() => on(Banked::new(&c, Bnrom)?, made),
+        (34, _) if c.patterns.is_empty() => rare(&c, Bnrom, made)?,
         (37, _) => on(Banked::new(&c, Mmc3::ZZ)?, made),
         (47, _) => on(Banked::new(&c, Mmc3::QJ)?, made),
         (48, _) => on(Banked::new(&c, Tc0190::<true>::NEW)?, made),
-        (65, _) => on(Banked::new(&c, H3001::NEW)?, made),
-        (66, _) => on(Banked::new(&c, Gxrom)?, made),
-        (67, _) => on(Banked::new(&c, Sunsoft3::NEW)?, made),
+        (65, _) => rare(&c, H3001::NEW, made)?,
+        (66, _) => rare(&c, Gxrom, made)?,
+        (67, _) => rare(&c, Sunsoft3::NEW, made)?,
         (68, 1) => on(Banked::new(&c, Sunsoft4::<true>::NEW)?, made),
         (68, _) => on(Banked::new(&c, Sunsoft4::<false>::NEW)?, made),
         (69, _) => on(Banked::new(&c, Fme7::NEW)?, made),
-        (73, _) => on(Banked::new(&c, Vrc3::NEW)?, made),
-        (75, _) => on(Banked::new(&c, Vrc1::NEW)?, made),
-        (76, _) => on(Banked::new(&c, Dxrom::N3446)?, made),
-        (80, _) => on(Banked::new(&c, X1005::NEW)?, made),
-        (82, _) => on(Banked::new(&c, X1017::M82)?, made),
-        (85, _) => on(Banked::new(&c, Vrc7::NEW)?, made),
-        (95, _) => on(Banked::new(&c, Dxrom::N3425)?, made),
+        (73, _) => rare(&c, Vrc3::NEW, made)?,
+        (75, _) => rare(&c, Vrc1::NEW, made)?,
+        (76, _) => rare(&c, Dxrom::N3446, made)?,
+        (80, _) => rare(&c, X1005::NEW, made)?,
+        (82, _) => rare(&c, X1017::M82, made)?,
+        (85, _) => rare(&c, Vrc7::NEW, made)?,
+        (95, _) => rare(&c, Dxrom::N3425, made)?,
         (96, _) => {
             // The old format cannot say that there are 32 KiB.
             let c = Cartridge { pattern_ram: 0x8000, ..c };
@@ -1040,20 +1063,20 @@ pub fn load(file: &[u8], ram_fill: u8) -> Result<Box<dyn Nes>, LoadError> {
         (118, _) => on(Banked::new(&c, Mmc3::TXSROM)?, made),
         (119, _) => on(Banked::new(&c, Mmc3::TQROM)?, made),
         (155, _) => on(Banked::new(&c, Mmc1::MMC1A)?, made),
-        (188, _) => on(Banked::new(&c, Karaoke)?, made),
+        (188, _) => rare(&c, Karaoke, made)?,
         (547, _) => on(Vrc5::new(&c)?, made),
-        (552, _) => on(Banked::new(&c, X1017::M552)?, made),
+        (552, _) => rare(&c, X1017::M552, made)?,
         (16 | 153 | 157 | 159, submapper) => {
             let chip = Fcg::of(c.mapper, submapper).ok_or(LoadError::Mapper(c.mapper))?;
-            on(Banked::new(&c, chip)?, made)
+            rare(&c, chip, made)?
         }
-        (154, _) => on(Banked::new(&c, Dxrom::N34XX)?, made),
-        (88 | 206, _) => on(Banked::new(&c, Dxrom::NEW)?, made),
-        (207, _) => on(Banked::new(&c, X1005::BANKS_NAMES)?, made),
-        (210, 1) => on(Banked::new(&c, Namco340::N175)?, made),
-        (210, _) => on(Banked::new(&c, Namco340::NEW)?, made),
+        (154, _) => rare(&c, Dxrom::N34XX, made)?,
+        (88 | 206, _) => rare(&c, Dxrom::NEW, made)?,
+        (207, _) => rare(&c, X1005::BANKS_NAMES, made)?,
+        (210, 1) => rare(&c, Namco340::N175, made)?,
+        (210, _) => rare(&c, Namco340::NEW, made)?,
         (n, submapper) => match Latch::of(n, submapper) {
-            Some(latch) => on(Banked::new(&c, latch)?, made),
+            Some(latch) => rare(&c, latch, made)?,
             None => return Err(LoadError::Mapper(n)),
         },
     };
@@ -1233,7 +1256,7 @@ mod tests {
         game[10] = if battery { 0x70 } else { 0 };
         game[11] = if patterns != 0 {
             0
-        } else if game[6] >> 4 == 13 {
+        } else if (game[6] >> 4, game[7] >> 4) == (13, 0) {
             8
         } else {
             7
@@ -1447,85 +1470,18 @@ mod tests {
 
     #[test]
     fn the_saved_layout_of_each_board_is_the_recorded_one() {
-        let shape = |console: &mut dyn FnMut(&mut StateIo)| {
-            let mut io = StateIo::probe();
-            console(&mut io);
-            io.shape_hash()
-        };
         let mut shapes = Vec::new();
         for (mapper, game) in games() {
-            let c = Cartridge::read(&game).unwrap();
-            macro_rules! add {
-                ($board:expr) => {{
-                    let mut console = Console::new($board.unwrap(), 0);
-                    let ntsc = shape(&mut |io| console.state(io));
-                    let mut console = Console::new(Pal($board.unwrap()), 0);
-                    assert_eq!(shape(&mut |io| console.state(io)), ntsc, "mapper {mapper}, PAL");
-                    shapes.push((mapper, ntsc));
-                }};
-            }
-            match mapper {
-                0 => add!(Nrom::new(&c)),
-                1 => add!(Banked::new(&c, Mmc1::NEW)),
-                2 => add!(Banked::new(&c, Uxrom)),
-                3 => add!(Banked::new(&c, Cnrom)),
-                4 => add!(Banked::new(&c, Mmc3::NEW)),
-                5 => add!(Mmc5::new(&c)),
-                7 => add!(Banked::new(&c, Axrom)),
-                9 => add!(Banked::new(&c, Mmc2::NEW)),
-                13 => {
-                    let c = Cartridge { pattern_ram: 0x4000, ..c };
-                    add!(Banked::new(&c, Cprom));
-                }
-                18 => add!(Banked::new(&c, Ss88006::NEW)),
-                19 => add!(N163::new(&c)),
-                69 => add!(Banked::new(&c, Fme7::NEW)),
-                34 => add!(Banked::new(&c, Bnrom)),
-                47 => add!(Banked::new(&c, Mmc3::QJ)),
-                119 => add!(Banked::new(&c, Mmc3::TQROM)),
-                66 => add!(Banked::new(&c, Gxrom)),
-                118 => add!(Banked::new(&c, Mmc3::TXSROM)),
-                10 => add!(Banked::new(&c, Mmc2::MMC4)),
-                32 => add!(Banked::new(&c, G101::NEW)),
-                33 => add!(Banked::new(&c, Tc0190::<false>::NEW)),
-                37 => add!(Banked::new(&c, Mmc3::ZZ)),
-                48 => add!(Banked::new(&c, Tc0190::<true>::NEW)),
-                75 => add!(Banked::new(&c, Vrc1::NEW)),
-                76 => add!(Banked::new(&c, Dxrom::N3446)),
-                80 => add!(Banked::new(&c, X1005::NEW)),
-                95 => add!(Banked::new(&c, Dxrom::N3425)),
-                154 => add!(Banked::new(&c, Dxrom::N34XX)),
-                88 | 206 => add!(Banked::new(&c, Dxrom::NEW)),
-                207 => add!(Banked::new(&c, X1005::BANKS_NAMES)),
-                24 | 26 => add!(Banked::new(&c, Vrc6::new(mapper, false))),
-                82 => add!(Banked::new(&c, X1017::M82)),
-                552 => add!(Banked::new(&c, X1017::M552)),
-                547 => add!(Vrc5::new(&c)),
-                85 => add!(Banked::new(&c, Vrc7::NEW)),
-                96 => {
-                    let c = Cartridge { pattern_ram: 0x8000, ..c };
-                    add!(Banked::new(&c, OekaKids::NEW));
-                }
-                155 => add!(Banked::new(&c, Mmc1::MMC1A)),
-                188 => add!(Banked::new(&c, Karaoke)),
-                16 | 153 | 157 | 159 => {
-                    add!(Banked::new(&c, Fcg::of(mapper, 0).unwrap()));
-                }
-                22 => add!(Banked::new(&c, Vrc24::VRC2A)),
-                23 => add!(Banked::new(&c, Vrc24::VRC2B)),
-                21 | 25 => add!(Banked::new(&c, Vrc24::<true>::of(mapper, 0).unwrap())),
-                65 => add!(Banked::new(&c, H3001::NEW)),
-                67 => add!(Banked::new(&c, Sunsoft3::NEW)),
-                68 => add!(Banked::new(&c, Sunsoft4::<false>::NEW)),
-                73 => add!(Banked::new(&c, Vrc3::NEW)),
-                210 => add!(Banked::new(&c, Namco340::NEW)),
-                n => add!(Banked::new(&c, Latch::of(n, c.submapper).unwrap())),
-            }
+            let ntsc = load(&game, 0).unwrap().shape();
+            let pal = load(&pal(&game), 0).unwrap().shape();
+            assert_eq!(pal, ntsc, "mapper {mapper}, PAL");
+            shapes.push((mapper, ntsc));
         }
-        let (_, game) = games().into_iter().find(|game| game.0 == 4).unwrap();
-        let c = Cartridge::read(&game).unwrap();
-        let mut mmc6 = Console::new(Banked::new(&c, Mmc3::MMC6).unwrap(), 0);
-        shapes.push((4, shape(&mut |io| mmc6.state(io))));
+        let (_, mut game) = games().into_iter().find(|game| game.0 == 4).unwrap();
+        // MMC6 is submapper 1, and has its own memory.
+        game = pal(&game);
+        (game[8], game[12]) = (0x10, 0);
+        shapes.push((4, load(&game, 0).unwrap().shape()));
         assert_eq!(shapes, RECORDED);
     }
 
