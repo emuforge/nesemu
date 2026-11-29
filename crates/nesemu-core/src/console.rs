@@ -9,7 +9,9 @@ use forge_state::{StateIo, Stateful};
 use crate::{
     apu::Apu,
     board::{Board, Cartridge, LoadError, Nrom, Pal},
+    boards::banks::{G101, Tc0190, Vrc1, X1005},
     boards::counters::{Fme7, Ss88006},
+    boards::latches::Latch,
     boards::mmc5::Mmc5,
     boards::n163::N163,
     boards::{Axrom, Banked, Bnrom, Cnrom, Cprom, Dxrom, Gxrom, Mmc1, Mmc2, Mmc3, NromWork, Uxrom},
@@ -990,6 +992,7 @@ pub fn load(file: &[u8], ram_fill: u8) -> Result<Box<dyn Nes>, LoadError> {
         (5, _) => on(Mmc5::new(&c)?, made),
         (7, _) => on(Banked::new(&c, Axrom)?, made),
         (9, _) => on(Banked::new(&c, Mmc2::NEW)?, made),
+        (10, _) => on(Banked::new(&c, Mmc2::MMC4)?, made),
         (13, _) => {
             // The old format cannot say that there are 16 KiB.
             let c = Cartridge { pattern_ram: 0x4000, ..c };
@@ -997,15 +1000,29 @@ pub fn load(file: &[u8], ram_fill: u8) -> Result<Box<dyn Nes>, LoadError> {
         }
         (18, _) => on(Banked::new(&c, Ss88006::NEW)?, made),
         (19, _) => on(N163::new(&c)?, made),
+        (32, 1) => on(Banked::new(&c, G101::ONE_SCREEN)?, made),
+        (32, _) => on(Banked::new(&c, G101::NEW)?, made),
+        (33, _) => on(Banked::new(&c, Tc0190::<false>::NEW)?, made),
         // With patterns, it is another board.
         (34, _) if c.patterns.is_empty() => on(Banked::new(&c, Bnrom)?, made),
+        (37, _) => on(Banked::new(&c, Mmc3::ZZ)?, made),
         (47, _) => on(Banked::new(&c, Mmc3::QJ)?, made),
+        (48, _) => on(Banked::new(&c, Tc0190::<true>::NEW)?, made),
         (66, _) => on(Banked::new(&c, Gxrom)?, made),
         (69, _) => on(Banked::new(&c, Fme7::NEW)?, made),
+        (75, _) => on(Banked::new(&c, Vrc1::NEW)?, made),
+        (76, _) => on(Banked::new(&c, Dxrom::N3446)?, made),
+        (80, _) => on(Banked::new(&c, X1005::NEW)?, made),
+        (95, _) => on(Banked::new(&c, Dxrom::N3425)?, made),
         (118, _) => on(Banked::new(&c, Mmc3::TXSROM)?, made),
         (119, _) => on(Banked::new(&c, Mmc3::TQROM)?, made),
-        (206, _) => on(Banked::new(&c, Dxrom::NEW)?, made),
-        (n, _) => return Err(LoadError::Mapper(n)),
+        (154, _) => on(Banked::new(&c, Dxrom::N34XX)?, made),
+        (88 | 206, _) => on(Banked::new(&c, Dxrom::NEW)?, made),
+        (207, _) => on(Banked::new(&c, X1005::ONE_SCREEN)?, made),
+        (n, submapper) => match Latch::of(n, submapper) {
+            Some(latch) => on(Banked::new(&c, latch)?, made),
+            None => return Err(LoadError::Mapper(n)),
+        },
     };
     nes.plug_in(controllers);
     Ok(nes)
@@ -1116,6 +1133,11 @@ mod tests {
                 mapper & 0xf0,
             ];
             file.resize(16, 0);
+            if mapper == 185 {
+                // An old header cannot say which of these boards it is.
+                file[7] |= 8;
+                (file[8], file[10]) = (0x40, 0x70);
+            }
             for _ in 0..usize::from(banks) * 2 {
                 let mut bank = vec![0xea; 0x2000];
                 bank[..program.len()].copy_from_slice(&program);
@@ -1125,9 +1147,13 @@ mod tests {
             file.extend((0..usize::from(patterns) * 0x2000).map(|i| ((i * 7) >> 3) as u8));
             file
         };
-        [0, 1, 2, 3, 4, 5, 7, 9, 13, 18, 19, 34, 47, 66, 69, 118, 119, 206]
-            .map(|mapper| (mapper, file(mapper)))
-            .into()
+        [
+            0, 1, 2, 3, 4, 5, 7, 9, 13, 18, 19, 34, 47, 66, 69, 118, 119, 206, 10, 32, 33, 37, 48,
+            70, 72, 75, 76, 77, 78, 80, 86, 87, 88, 89, 92, 93, 94, 95, 97, 140, 152, 154, 180,
+            184, 185, 207,
+        ]
+        .map(|mapper| (mapper, file(mapper)))
+        .into()
     }
 
     #[test]
@@ -1418,7 +1444,19 @@ mod tests {
                 119 => add!(Banked::new(&c, Mmc3::TQROM)),
                 66 => add!(Banked::new(&c, Gxrom)),
                 118 => add!(Banked::new(&c, Mmc3::TXSROM)),
-                _ => add!(Banked::new(&c, Dxrom::NEW)),
+                10 => add!(Banked::new(&c, Mmc2::MMC4)),
+                32 => add!(Banked::new(&c, G101::NEW)),
+                33 => add!(Banked::new(&c, Tc0190::<false>::NEW)),
+                37 => add!(Banked::new(&c, Mmc3::ZZ)),
+                48 => add!(Banked::new(&c, Tc0190::<true>::NEW)),
+                75 => add!(Banked::new(&c, Vrc1::NEW)),
+                76 => add!(Banked::new(&c, Dxrom::N3446)),
+                80 => add!(Banked::new(&c, X1005::NEW)),
+                95 => add!(Banked::new(&c, Dxrom::N3425)),
+                154 => add!(Banked::new(&c, Dxrom::N34XX)),
+                88 | 206 => add!(Banked::new(&c, Dxrom::NEW)),
+                207 => add!(Banked::new(&c, X1005::ONE_SCREEN)),
+                n => add!(Banked::new(&c, Latch::of(n.into(), c.submapper).unwrap())),
             }
         }
         let (_, game) = games().into_iter().find(|game| game.0 == 4).unwrap();
@@ -1428,7 +1466,7 @@ mod tests {
         assert_eq!(shapes, RECORDED);
     }
 
-    const RECORDED: [(u8, u64); 19] = [
+    const RECORDED: [(u8, u64); 47] = [
         (0, 11869675149136531215),
         (1, 8488235150602102843),
         (2, 17063003863119921987),
@@ -1447,7 +1485,34 @@ mod tests {
         (118, 1366384511237156675),
         (119, 1366384511237156675),
         (206, 12572076217615156580),
-        // MMC6.
+        (10, 7681017342272483179),
+        (32, 9166551270243866011),
+        (33, 5490403243654688323),
+        (37, 2735488608930475108),
+        (48, 10778874861263965164),
+        (70, 17063003863119921987),
+        (72, 17063003863119921987),
+        (75, 15210327115061129371),
+        (76, 12572076217615156580),
+        (77, 17063003863119921987),
+        (78, 17063003863119921987),
+        (80, 15683033283757777393),
+        (86, 17063003863119921987),
+        (87, 5490403243654688323),
+        (88, 12572076217615156580),
+        (89, 5490403243654688323),
+        (92, 17063003863119921987),
+        (93, 5490403243654688323),
+        (94, 17063003863119921987),
+        (95, 1083109247310719076),
+        (97, 5490403243654688323),
+        (140, 17063003863119921987),
+        (152, 17063003863119921987),
+        (154, 12572076217615156580),
+        (180, 17063003863119921987),
+        (184, 17063003863119921987),
+        (185, 5490403243654688323),
+        (207, 4820805218374038257),
         (4, 4549470614421176727),
     ];
 }

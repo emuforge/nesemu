@@ -2,9 +2,11 @@
 
 What works today, and what does not. `ROADMAP.md` says what comes next.
 
-It runs NTSC and PAL games with mappers 0, 1, 2, 3, 4, 5, 7, 9, 13, 18, 19, 34
-(BNROM only), 47, 66, 69, 118, 119 and 206, with sound, as a library and
-in a standalone app. The base and its license are in `ATTRIBUTION.md`.
+It runs NTSC and PAL games with mappers 0, 1, 2, 3, 4, 5, 7, 9, 10, 13, 18, 19,
+32, 33, 34 (BNROM only), 37, 47, 48, 66, 69, 70, 72, 75, 76, 77, 78, 80, 86, 87,
+88, 89, 92, 93, 94, 95, 97, 118, 119, 140, 152, 154, 180, 184, 185 (when the
+header has its submapper), 206 and 207, with sound, as a library and in a
+standalone app. The base and its license are in `ATTRIBUTION.md`.
 
 - **Accuracy:** all 147 tests of AccuracyCoin (commit `fa5e1346`) pass, as they
   do on the base. They use mapper 0 and NTSC only. The run is not in CI yet.
@@ -23,10 +25,17 @@ in a standalone app. The base and its license are in `ATTRIBUTION.md`.
 - **Cartridges:** NROM (with memory on the cartridge when the header lists it), MMC1, MMC2, MMC5 (without its sound, which a console for
   the US does not play), UxROM, CNROM, CPROM, AxROM, BNROM, GxROM,
   DxROM, SS88006 (without its speech), Namco 163 and FME-7 (without a 5B's sound), and MMC3 with its variants MC-ACC, MMC6, TxSROM, TQROM and QJ. MMC6 is
-  the only one with MMC3's revision A, as a header does not name it. BNROM, CPROM
+  the only MMC3 with revision A, as a header does not name it. BNROM, CPROM
   and GxROM have bus conflicts. So do UxROM, CNROM and AxROM, when the header says
   so (submapper 2). The board, and how the name tables are arranged, are what the
   header says, even when it is wrong.
+- **More cartridges,** mostly Japanese: MMC4, ZZ (three games in one), G-101,
+  TC0190FMC with and without its counter of lines, VRC1, X1-005 with its memory,
+  Namco's 3425, 3433, 3443, 3446 and 3453, Irem's LROG017 and those of Holy Diver
+  and Kaiketsu Yanchamaru, Jaleco's JF-11, JF-13, JF-14, JF-16, JF-17 and JF-19,
+  Sunsoft-1 and Sunsoft-2, UN1ROM, UNROM M5, CNROM with protection, and others
+  made of common chips. These start with the name tables that the base starts
+  them with, whatever the header says. The Jaleco boards that speak are silent.
 - **Controllers:** two or four standard ones, a light gun, a Power Pad or a
   paddle: what an NES 2.0 header says, or what the menu says. The mouse is the
   light gun and the paddle, and the keyboard has the Power Pad. There is no Power

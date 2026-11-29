@@ -1,15 +1,18 @@
-//! Boards that switch banks: mappers 1, 2, 3, 4, 7, 9, 13, 34, 47, 66, 118, 119 and 206.
+//! Boards that switch banks: mappers 1, 2, 3, 4, 7, 9, 10, 13, 34, 37, 47, 66, 76, 88, 95, 118,
+//! 119, 154 and 206. Those of other mappers are in modules of their own.
 //!
 //! Ported from Nestopia's `NstBoardMmc1`, `NstBoardUxRom`, `NstBoardCxRom`, `NstBoardMmc3`,
 //! `NstBoardAxRom`, `NstBoardAcclaimMcAcc`, `NstBoardTxRom`, `NstBoardGxRom`,
-//! `NstBoardNamcot34xx`, `NstBoardMmc2`, `NstBoardMmc6`, `NstBoardBxRom`, `NstBoardQj` and
-//! `NstTimer.hpp` (`ATTRIBUTION.md`).
+//! `NstBoardNamcot34xx`, `NstBoardMmc2`, `NstBoardMmc6`, `NstBoardBxRom`, `NstBoardQj`,
+//! `NstBoardMmc4`, `NstBoardZz` and `NstTimer.hpp` (`ATTRIBUTION.md`).
 
 use crate::board::{Board, Cartridge, LoadError, NAMES_AT_POWER_ON};
 use crate::cpu::{Clock, IrqSource, Wires};
 use forge_state::{StateIo, Stateful};
 
+pub mod banks;
 pub mod counters;
+pub mod latches;
 pub mod mmc5;
 pub mod n163;
 
@@ -114,6 +117,21 @@ impl Memory {
     fn map_pattern_ram(&mut self, slot: usize, bank: usize) {
         let size = self.patterns.len() - self.pattern_ram;
         self.pattern_banks[slot] = self.pattern_ram + ((bank * 0x400) & (size - 1));
+    }
+
+    /// Adds as much again as the cartridge has patterns, to be seen while those are off. It is
+    /// all `$FF`, and cannot be written.
+    fn add_no_patterns(&mut self) {
+        let size = self.patterns.len();
+        let mut patterns = self.patterns.to_vec();
+        patterns.resize(2 * size, 0xff);
+        self.patterns = patterns.into();
+        self.pattern_ram = 2 * size;
+    }
+
+    /// Shows the first 8 KiB of patterns, or what [`Memory::add_no_patterns`] added.
+    fn show_patterns(&mut self, shown: bool) {
+        self.map_patterns(0, 8, if shown { 0 } else { self.patterns.len() / 0x4000 });
     }
 
     /// What is on the bus when the program answers a write too: a bit is set only when both
@@ -427,22 +445,30 @@ impl Mapper for Cprom {
 }
 
 /// MMC2, mapper 9. Two tiles in each half of the patterns choose its bank when they are read.
+/// MMC4, mapper 10, is the same with larger banks of program.
 #[derive(Clone, Copy, Debug)]
 pub struct Mmc2 {
     /// Two banks for each half.
     banks: [u8; 4],
     /// Which of the banks each half shows.
     chosen: [u8; 2],
+    /// Whether it is MMC4. It never changes.
+    mmc4: bool,
 }
 
 impl Mmc2 {
     /// The chip when it is turned on.
-    pub const NEW: Self = Self { banks: [0; 4], chosen: [0, 2] };
+    pub const NEW: Self = Self { banks: [0; 4], chosen: [0, 2], mmc4: false };
+    /// MMC4 when it is turned on.
+    pub const MMC4: Self = Self { mmc4: true, ..Self::NEW };
 }
 
 impl Mapper for Mmc2 {
     fn power_on(&mut self, memory: &mut Memory) {
         memory.map_program(0, 4, usize::MAX);
+        if self.mmc4 {
+            memory.name_banks = VERTICAL;
+        }
     }
     fn before_write(&self, _now: Clock, address: u16, _data: u8) -> Option<Clock> {
         match address {
@@ -453,7 +479,7 @@ impl Mapper for Mmc2 {
     }
     fn write(&mut self, memory: &mut Memory, _wires: &mut Wires, address: u16, data: u8) {
         match address {
-            0xa000..0xb000 => memory.map_program(0, 1, data.into()),
+            0xa000..0xb000 => memory.map_program(0, if self.mmc4 { 2 } else { 1 }, data.into()),
             0xb000..0xf000 => {
                 self.banks[usize::from(address - 0xb000) >> 12] = data;
                 for (half, chosen) in self.chosen.into_iter().enumerate() {
@@ -486,28 +512,72 @@ impl Mapper for Mmc2 {
 
 forge_state::state_fields!(Mmc2 { banks, chosen });
 
-/// DxROM, mapper 206: MMC3's banks, without its lines, its name tables or its other modes.
+/// The boards that have this chip.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Namco {
+    Dxrom,
+    N3446,
+    N3425,
+    N34xx,
+}
+
+/// DxROM, mapper 206: MMC3's banks, without its lines, its name tables or its other modes. Mapper
+/// 88 is the same, with 128 KiB of patterns.
 #[derive(Clone, Copy, Debug)]
 pub struct Dxrom {
     control: u8,
+    /// What is different. It never changes.
+    board: Namco,
 }
 
 impl Dxrom {
     /// The chip when it is turned on.
-    pub const NEW: Self = Self { control: 0 };
+    pub const NEW: Self = Self { control: 0, board: Namco::Dxrom };
+    /// Namco 3446, mapper 76: only the last four pattern registers, for 2 KiB each.
+    pub const N3446: Self = Self { board: Namco::N3446, ..Self::NEW };
+    /// Namco 3425, mapper 95: a bit of the pattern banks chooses the name tables.
+    pub const N3425: Self = Self { board: Namco::N3425, ..Self::NEW };
+    /// Mapper 154: a bit of what is written to an even address chooses the one name table.
+    pub const N34XX: Self = Self { board: Namco::N34xx, ..Self::NEW };
 }
 
 impl Mapper for Dxrom {
+    fn power_on(&mut self, memory: &mut Memory) {
+        if matches!(self.board, Namco::N3425 | Namco::N34xx) {
+            memory.name_banks = [0; 4];
+        }
+    }
     fn before_write(&self, _now: Clock, address: u16, _data: u8) -> Option<Clock> {
+        if self.board == Namco::N34xx && address & 1 == 0 {
+            return Some(1);
+        }
         (address & 0xe001 == 0x8001 && self.control & 7 < 6).then_some(0)
     }
     fn write(&mut self, memory: &mut Memory, _wires: &mut Wires, address: u16, data: u8) {
-        let bank = usize::from(data);
-        match (address & 0xe001, usize::from(self.control & 7)) {
+        if self.board == Namco::N34xx && address & 1 == 0 {
+            memory.name_banks = [data >> 6 & 1; 4];
+            self.control = data;
+            return;
+        }
+        let (register, bank) = (usize::from(self.control & 7), usize::from(data));
+        match (address & 0xe001, register) {
             (0x8000, _) => self.control = data,
-            (0x8001, i @ 0..2) => memory.map_patterns(2 * i, 2, (bank & 0x3f) >> 1),
-            (0x8001, i @ 2..6) => memory.map_patterns(i + 2, 1, bank & 0x3f | 0x40),
-            (0x8001, i) => memory.map_program(i - 6, 1, bank),
+            (0x8001, 6..) => memory.map_program(register - 6, 1, bank),
+            (0x8001, _) if self.board == Namco::N3446 => {
+                if register >= 2 {
+                    memory.map_patterns(2 * (register - 2), 2, bank & 0x3f);
+                }
+            }
+            (0x8001, _) => {
+                if self.board == Namco::N3425 {
+                    memory.name_banks[register / 2] = data >> 5 & 1;
+                }
+                if register < 2 {
+                    memory.map_patterns(2 * register, 2, (bank & 0x3f) >> 1);
+                } else {
+                    memory.map_patterns(register + 2, 1, bank & 0x3f | 0x40);
+                }
+            }
             _ => {}
         }
     }
@@ -621,22 +691,10 @@ forge_state::state_fields!(Mmc1 { registers, buffer, bits, ready_at });
 /// How many dots the PPU's address line 12 has to wait since it last rose, to count again.
 const FILTER: Clock = 16;
 
-/// The boards and chips that are MMC3 with something changed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Kind {
-    Mmc3,
-    Txsrom,
-    Tqrom,
-    Qj,
-    Mmc6,
-}
-
-/// MMC3, mapper 4, revision B. It counts lines by the PPU's address line 12, and can interrupt.
+/// MMC3's counter of lines, which other boards have too. It counts when the PPU's address line 12
+/// rises, and can interrupt.
 #[derive(Clone, Copy, Debug)]
-pub struct Mmc3 {
-    control: u8,
-    programs: [u8; 2],
-    patterns: [u8; 8],
+pub struct Lines {
     latch: u8,
     count: u8,
     reload: bool,
@@ -649,9 +707,82 @@ pub struct Mmc3 {
     /// Whether it interrupts again each time that it counts from 0 to 0. Revision A does not.
     /// It is the chip's, and never changes.
     repeats: bool,
+    /// How many cycles later its interrupt is. It is the board's, and never changes.
+    delay: Clock,
+}
+
+impl Lines {
+    /// MMC3's, revision B, when it is turned on.
+    const NEW: Self = Self {
+        latch: 0,
+        count: 0,
+        reload: false,
+        enabled: false,
+        line: false,
+        counts_at: 0,
+        filter: FILTER,
+        repeats: true,
+        delay: 0,
+    };
+
+    /// See [`Board::address_changed`].
+    #[inline(always)]
+    fn address_changed(&mut self, wires: &mut Wires, address: u16, at: Clock) {
+        let before = std::mem::replace(&mut self.line, address & 0x1000 != 0);
+        if before || !self.line {
+            return;
+        }
+        let counts = at >= self.counts_at;
+        self.counts_at = at + self.filter * wires.dot;
+        if !counts {
+            return;
+        }
+        let counted = self.count != 0 || self.reload;
+        if self.count == 0 || self.reload {
+            self.count = self.latch;
+        } else {
+            self.count -= 1;
+        }
+        self.reload = false;
+        if (counted || self.repeats) && self.count == 0 && self.enabled {
+            wires.irq(IrqSource::Cartridge, at + self.delay * wires.cycle);
+        }
+    }
+
+    /// See [`Board::end_frame`].
+    fn end_frame(&mut self, frame: Clock) {
+        self.counts_at = self.counts_at.saturating_sub(frame);
+    }
+
+    /// See [`Board::reset`]. The PPU has nothing on its bus.
+    fn reset(&mut self) {
+        self.line = false;
+    }
+}
+
+forge_state::state_fields!(Lines { latch, count, reload, enabled, line, counts_at });
+
+/// The boards and chips that are MMC3 with something changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    Mmc3,
+    Txsrom,
+    Tqrom,
+    Qj,
+    Zz,
+    Mmc6,
+}
+
+/// MMC3, mapper 4, revision B. It counts lines by the PPU's address line 12, and can interrupt.
+#[derive(Clone, Copy, Debug)]
+pub struct Mmc3 {
+    control: u8,
+    programs: [u8; 2],
+    patterns: [u8; 8],
+    lines: Lines,
     /// What is different. It never changes.
     kind: Kind,
-    /// The register that only QJ (which game) and MMC6 (its memory's protection) have.
+    /// The register that only QJ and ZZ (which game) and MMC6 (its memory's protection) have.
     extra: u8,
 }
 
@@ -661,27 +792,23 @@ impl Mmc3 {
         control: 0,
         programs: [0, 1],
         patterns: [0, 1, 2, 3, 4, 5, 6, 7],
-        latch: 0,
-        count: 0,
-        reload: false,
-        enabled: false,
-        line: false,
-        counts_at: 0,
-        filter: FILTER,
-        repeats: true,
+        lines: Lines::NEW,
         kind: Kind::Mmc3,
         extra: 0,
     };
     /// MC-ACC, submapper 3: Acclaim's own chip. Its line has to wait longer.
-    pub const MC_ACC: Self = Self { filter: 39, ..Self::NEW };
+    pub const MC_ACC: Self = Self { lines: Lines { filter: 39, ..Lines::NEW }, ..Self::NEW };
     /// TxSROM, mapper 118: the highest bit of a pattern bank chooses a name table.
     pub const TXSROM: Self = Self { kind: Kind::Txsrom, ..Self::NEW };
     /// TQROM, mapper 119: there is memory for patterns too, and a bit of each bank chooses it.
     pub const TQROM: Self = Self { kind: Kind::Tqrom, ..Self::NEW };
     /// QJ, mapper 47: two games, each with half of the cartridge.
     pub const QJ: Self = Self { kind: Kind::Qj, ..Self::NEW };
+    /// ZZ, mapper 37: three games, of which two have a quarter of the program each.
+    pub const ZZ: Self = Self { kind: Kind::Zz, ..Self::NEW };
     /// MMC6, submapper 1: a revision A with 1 KiB of memory, whose halves are protected alone.
-    pub const MMC6: Self = Self { kind: Kind::Mmc6, repeats: false, ..Self::NEW };
+    pub const MMC6: Self =
+        Self { kind: Kind::Mmc6, lines: Lines { repeats: false, ..Lines::NEW }, ..Self::NEW };
 
     /// Whether MMC6 has all of these bits for the half of its memory that this address is in.
     fn allows(&self, address: u16, bits: u8) -> bool {
@@ -692,6 +819,10 @@ impl Mmc3 {
         let swapped = if self.control & 0x40 != 0 { 2 } else { 0 };
         let program = |bank: u8| match self.kind {
             Kind::Qj => usize::from(self.extra << 4 | bank & 0x0f),
+            Kind::Zz => {
+                let quarter = if self.extra & 3 == 3 { 8 } else { 0 };
+                usize::from(self.extra << 2 & 0x10 | quarter | bank & (self.extra << 1 | 7))
+            }
             _ => bank.into(),
         };
         memory.map_program(swapped, 1, program(self.programs[0]));
@@ -704,6 +835,9 @@ impl Mmc3 {
             match self.kind {
                 Kind::Tqrom if bank & 0x40 != 0 => memory.map_pattern_ram(slot, bank.into()),
                 Kind::Qj => memory.map_patterns(slot, 1, (self.extra << 7 | bank & 0x7f).into()),
+                Kind::Zz => {
+                    memory.map_patterns(slot, 1, (self.extra << 5 & 0x80 | bank & 0x7f).into());
+                }
                 _ => memory.map_patterns(slot, 1, bank.into()),
             }
             if self.kind == Kind::Txsrom && slot < 4 {
@@ -722,6 +856,7 @@ impl Mapper for Mmc3 {
         match self.kind {
             Kind::Tqrom => memory.add_pattern_ram(0x2000),
             Kind::Mmc6 => memory.work = vec![0; 0x400].into(),
+            Kind::Zz => memory.name_banks = VERTICAL,
             _ => {}
         }
         self.update(memory);
@@ -734,12 +869,16 @@ impl Mapper for Mmc3 {
         Some(if readable { memory.work[usize::from(address & 0x3ff)] } else { 0 })
     }
     fn before_write_low(&self, address: u16) -> Option<Clock> {
-        (self.kind == Kind::Qj && address >= 0x6000).then_some(0)
+        (matches!(self.kind, Kind::Qj | Kind::Zz) && address >= 0x6000).then_some(0)
     }
     fn write_low(&mut self, memory: &mut Memory, _wires: &mut Wires, address: u16, data: u8) {
         match self.kind {
             Kind::Qj if address >= 0x6000 => {
                 self.extra = data & 1;
+                self.update(memory);
+            }
+            Kind::Zz if address >= 0x6000 => {
+                self.extra = data & 7;
                 self.update(memory);
             }
             Kind::Mmc6 if address >= 0x7000 && self.allows(address, 0x30) => {
@@ -787,66 +926,37 @@ impl Mapper for Mmc3 {
                 memory.work_readable = data & 0x80 != 0 && !memory.work.is_empty();
                 memory.work_writable = memory.work_readable && data & 0x40 == 0;
             }
-            0xc000 => self.latch = data,
-            0xc001 => self.reload = true,
+            0xc000 => self.lines.latch = data,
+            0xc001 => self.lines.reload = true,
             0xe000 => {
-                self.enabled = false;
+                self.lines.enabled = false;
                 wires.clear_irq(IrqSource::Cartridge);
             }
-            _ => self.enabled = true,
+            _ => self.lines.enabled = true,
         }
     }
     #[inline(always)]
     fn address_changed(&mut self, wires: &mut Wires, address: u16, at: Clock) {
-        let before = std::mem::replace(&mut self.line, address & 0x1000 != 0);
-        if before || !self.line {
-            return;
-        }
-        let counts = at >= self.counts_at;
-        self.counts_at = at + self.filter * wires.dot;
-        if !counts {
-            return;
-        }
-        let counted = self.count != 0 || self.reload;
-        if self.count == 0 || self.reload {
-            self.count = self.latch;
-        } else {
-            self.count -= 1;
-        }
-        self.reload = false;
-        if (counted || self.repeats) && self.count == 0 && self.enabled {
-            wires.irq(IrqSource::Cartridge, at);
-        }
+        self.lines.address_changed(wires, address, at);
     }
     fn end_frame(&mut self, frame: Clock) {
-        self.counts_at = self.counts_at.saturating_sub(frame);
+        self.lines.end_frame(frame);
     }
     fn reset(&mut self) {
-        // The PPU has nothing on its bus.
-        self.line = false;
+        self.lines.reset();
         if self.kind == Kind::Mmc6 {
             self.extra = 0;
         }
     }
     fn state(&mut self, io: &mut StateIo) {
         Stateful::state(self, io);
-        if matches!(self.kind, Kind::Qj | Kind::Mmc6) {
+        if matches!(self.kind, Kind::Qj | Kind::Zz | Kind::Mmc6) {
             io.io(&mut self.extra);
         }
     }
 }
 
-forge_state::state_fields!(Mmc3 {
-    control,
-    programs,
-    patterns,
-    latch,
-    count,
-    reload,
-    enabled,
-    line,
-    counts_at,
-});
+forge_state::state_fields!(Mmc3 { control, programs, patterns, lines });
 
 #[cfg(test)]
 mod tests {
@@ -989,6 +1099,42 @@ mod tests {
         assert_eq!((programs(&mut board), board.pattern(0x400)), ([0, 1, 14, 15], 1));
         board.write(&mut wires(), 0x6000, 1);
         assert_eq!((programs(&mut board), board.pattern(0x400)), ([16, 17, 30, 31], 129));
+    }
+
+    #[test]
+    fn zz_gives_each_of_its_three_games_a_part_of_the_cartridge() {
+        let mut board = Banked::new(&cartridge(32, 256), Mmc3::ZZ).unwrap();
+        for (game, program, pattern) in
+            [(0, [0, 1, 6, 7], 1), (3, [8, 9, 14, 15], 1), (4, [16, 17, 30, 31], 129)]
+        {
+            board.write(&mut wires(), 0x6000, game);
+            assert_eq!((programs(&mut board), board.pattern(0x400)), (program, pattern), "{game}");
+        }
+    }
+
+    #[test]
+    fn mmc4_has_16_kib_banks_where_mmc2_has_8_kib() {
+        for (chip, seen) in [(Mmc2::NEW, [3, 13, 14, 15]), (Mmc2::MMC4, [6, 7, 14, 15])] {
+            let mut board = Banked::new(&cartridge(16, 8), chip).unwrap();
+            board.write(&mut wires(), 0xa000, 3);
+            assert_eq!(programs(&mut board), seen);
+        }
+    }
+
+    #[test]
+    fn namcos_boards_use_the_same_registers_for_different_things() {
+        let set = |chip: Dxrom, register, bank| {
+            let mut board = Banked::new(&cartridge(16, 128), chip).unwrap();
+            board.write(&mut wires(), 0x8000, register);
+            board.write(&mut wires(), 0x8001, bank);
+            let seen = [0, 0x800, 0x1000, 0x1400].map(|address| board.pattern(address));
+            (seen, board.memory.name_banks)
+        };
+        assert_eq!(set(Dxrom::NEW, 2, 9), ([0, 2, 73, 5], VERTICAL));
+        assert_eq!(set(Dxrom::N3446, 3, 9), ([0, 18, 4, 5], VERTICAL));
+        assert_eq!(set(Dxrom::N3446, 1, 9), ([0, 2, 4, 5], VERTICAL));
+        assert_eq!(set(Dxrom::N3425, 5, 0x21), ([0, 2, 4, 5], [0, 0, 1, 0]));
+        assert_eq!(set(Dxrom::N34XX, 0x42, 9), ([0, 2, 73, 5], [1; 4]));
     }
 
     #[test]

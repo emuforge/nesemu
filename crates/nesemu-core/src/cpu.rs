@@ -64,7 +64,7 @@ pub struct Wires {
     /// The console's 2 KiB of memory.
     pub ram: Box<[u8; 0x800]>,
     nmi_at: Clock,
-    irq_at: Clock,
+    pub(crate) irq_at: Clock,
     /// When this instruction looked for interrupts, if that was not just before its last cycle.
     polled_at: Clock,
     irq_low: u8,
