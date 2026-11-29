@@ -2,6 +2,7 @@ use super::*;
 use crate::cpu::Cpu;
 
 /// Pattern memory whose tile 1 is solid, and name tables that can be written.
+#[derive(Clone)]
 struct Plain {
     names: [u8; 0x1000],
     changes: usize,

@@ -1,0 +1,521 @@
+//! What the sound unit plays: its channels, how they are mixed, and the samples made of them.
+//!
+//! Ported from Nestopia's `NstApu.cpp` and `NstApu.hpp` (`ATTRIBUTION.md`). The channels are
+//! mixed at each change, as the mixer is not linear, and then averaged for each sample. Times
+//! are whole numbers, so every machine makes the same samples.
+
+use crate::cpu::{CYCLE, Clock};
+
+/// Samples a second.
+pub const RATE: u32 = 48_000;
+/// The unit of time here is a part of a master clock, so that a sample is a whole number of them:
+/// there are 236.25 MHz / 11 master clocks a second.
+const UNITS: i64 = 88;
+const SAMPLE: i64 = 39_375;
+const CYCLE_UNITS: i64 = CYCLE as i64 * UNITS;
+
+/// When the pulses and the noise first step after the console is turned on.
+const FIRST: i64 = 2048 * CYCLE_UNITS;
+
+const DUTY: [u8; 4] = [0b0000_0010, 0b0000_0110, 0b0001_1110, 0b1111_1001];
+const NOISE_PERIODS: [i64; 16] =
+    [4, 8, 16, 32, 64, 96, 128, 160, 202, 254, 380, 508, 762, 1016, 2034, 4068];
+/// What the triangle plays, as an average, when it is too high to hear.
+const TRIANGLE_AVERAGE: u8 = 7;
+
+#[derive(Clone, Copy, Debug)]
+struct Envelope {
+    control: u8,
+    decay: u8,
+    count: u8,
+    restart: bool,
+}
+
+impl Envelope {
+    const NEW: Self = Self { control: 0x10, decay: 0, count: 0, restart: false };
+
+    fn volume(&self) -> u8 {
+        if self.control & 0x10 != 0 { self.control & 15 } else { self.decay }
+    }
+
+    fn step(&mut self) {
+        if std::mem::take(&mut self.restart) {
+            self.decay = 15;
+        } else if self.count != 0 {
+            self.count -= 1;
+            return;
+        } else if self.decay != 0 || self.control & 0x20 != 0 {
+            self.decay = self.decay.wrapping_sub(1) & 15;
+        }
+        self.count = self.control & 15;
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Pulse {
+    envelope: Envelope,
+    wave: u16,
+    period: i64,
+    timer: i64,
+    step: u8,
+    duty: u8,
+    valid: bool,
+    active: bool,
+    sweep_rate: u8,
+    sweep_count: u8,
+    sweep_reload: bool,
+    sweep_down: bool,
+    sweep_shift: u8,
+}
+
+impl Pulse {
+    const NEW: Self = Self {
+        envelope: Envelope::NEW,
+        wave: 0,
+        period: 2 * CYCLE_UNITS,
+        timer: FIRST,
+        step: 0,
+        duty: 0,
+        valid: false,
+        active: false,
+        sweep_rate: 0,
+        sweep_count: 1,
+        sweep_reload: false,
+        sweep_down: false,
+        sweep_shift: 0,
+    };
+
+    fn update(&mut self) {
+        self.period = (i64::from(self.wave) + 1) * 2 * CYCLE_UNITS;
+        let up = if self.sweep_down { 0 } else { self.wave >> self.sweep_shift };
+        self.valid = self.wave >= 8 && self.wave + up <= 0x7ff;
+    }
+
+    fn write(&mut self, register: u16, data: u8) {
+        match register {
+            0 => {
+                self.envelope.control = data;
+                self.duty = data >> 6;
+            }
+            1 => {
+                self.sweep_down = data & 8 != 0;
+                self.sweep_shift = data & 7;
+                self.sweep_rate = 0;
+                if data & 0x80 != 0 && data & 7 != 0 {
+                    self.sweep_rate = (data >> 4 & 7) + 1;
+                    self.sweep_reload = true;
+                }
+            }
+            2 => self.wave = self.wave & 0x700 | u16::from(data),
+            _ => {
+                self.step = 0;
+                self.envelope.restart = true;
+                self.wave = self.wave & 0xff | u16::from(data & 7) << 8;
+            }
+        }
+        self.update();
+    }
+
+    /// `less` is 1 for the first pulse channel, which subtracts one more than the second.
+    fn step_sweep(&mut self, less: u16) {
+        if self.sweep_rate != 0 {
+            self.sweep_count = self.sweep_count.wrapping_sub(1);
+            if self.sweep_count == 0 {
+                self.sweep_count = self.sweep_rate;
+                let by = self.wave >> self.sweep_shift;
+                if self.wave >= 8 {
+                    if self.sweep_down {
+                        // With a shift, this is never below zero for a wave of 8 or more.
+                        self.wave = self.wave.saturating_sub(by + less);
+                        self.update();
+                    } else if self.wave + by <= 0x7ff {
+                        self.wave += by;
+                        self.update();
+                    }
+                }
+            }
+        }
+        if std::mem::take(&mut self.sweep_reload) {
+            self.sweep_count = self.sweep_rate;
+        }
+    }
+
+    fn level(&self) -> u8 {
+        let high = DUTY[usize::from(self.duty)] >> self.step & 1 != 0;
+        if self.active && high { self.envelope.volume() } else { 0 }
+    }
+
+    fn advance(&mut self, span: i64) {
+        self.timer -= span;
+        if self.timer <= 0 {
+            let steps = -self.timer / self.period + 1;
+            self.step = ((i64::from(self.step) + steps) & 7) as u8;
+            self.timer += steps * self.period;
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Triangle {
+    control: u8,
+    wave: u16,
+    timer: i64,
+    step: u8,
+    level: u8,
+    linear: u8,
+    reload: bool,
+    gate: bool,
+}
+
+impl Triangle {
+    const NEW: Self = Self {
+        control: 0,
+        wave: 0,
+        timer: CYCLE_UNITS,
+        step: 16,
+        level: 15,
+        linear: 0,
+        reload: false,
+        gate: false,
+    };
+
+    fn period(&self) -> i64 {
+        (i64::from(self.wave) + 1) * CYCLE_UNITS
+    }
+
+    fn step_linear(&mut self) {
+        if self.reload {
+            self.reload = self.control & 0x80 != 0;
+            self.linear = self.control & 0x7f;
+        } else {
+            self.linear = self.linear.saturating_sub(1);
+        }
+    }
+
+    fn level(&self) -> u8 {
+        if self.gate && self.wave < 2 { TRIANGLE_AVERAGE } else { self.level }
+    }
+
+    fn advance(&mut self, span: i64) {
+        self.timer -= span;
+        if self.timer <= 0 {
+            let steps = -self.timer / self.period() + 1;
+            if self.gate {
+                self.step = ((i64::from(self.step) + steps) & 31) as u8;
+                self.level = if self.step < 16 { self.step } else { 31 - self.step };
+            }
+            self.timer += steps * self.period();
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Noise {
+    envelope: Envelope,
+    period: i64,
+    timer: i64,
+    bits: u16,
+    tap: u8,
+    active: bool,
+}
+
+impl Noise {
+    const NEW: Self = Self {
+        envelope: Envelope::NEW,
+        period: NOISE_PERIODS[0] * CYCLE_UNITS,
+        timer: FIRST,
+        bits: 1,
+        tap: 13,
+        active: false,
+    };
+
+    fn level(&self) -> u8 {
+        if self.active && self.bits & 0x4000 == 0 { self.envelope.volume() } else { 0 }
+    }
+
+    fn advance(&mut self, span: i64) {
+        self.timer -= span;
+        while self.timer <= 0 {
+            self.bits = self.bits << 1 | (self.bits >> 14 ^ self.bits >> self.tap) & 1;
+            self.timer += self.period;
+        }
+    }
+}
+
+/// The channels, the mixer and the samples of this frame.
+#[derive(Clone, Debug)]
+pub struct Sound {
+    pulses: [Pulse; 2],
+    triangle: Triangle,
+    noise: Noise,
+    /// Up to when it has played, in master clocks since the frame began.
+    at: Clock,
+    /// How much of this sample is done, and the sums for it and the next one.
+    done: i64,
+    sum: i64,
+    next_sum: i64,
+    /// What keeps the average at zero.
+    blocker: [i64; 3],
+    pulse_levels: [i64; 31],
+    other_levels: [i64; 203],
+    samples: Vec<i16>,
+}
+
+impl Sound {
+    /// Silence, from a console that was just turned on.
+    pub fn new() -> Self {
+        let level = |i: usize, scale: i64, a: i64, f: i64| {
+            let dac = i as i64 * 256;
+            if dac == 0 { 0 } else { scale * 256 * 192 * (f / 100) / (a * 256 * f / dac + f * 100) }
+        };
+        let other_levels = std::array::from_fn(|i| level(i, 16367, 24329, 500));
+        Self {
+            pulses: [Pulse::NEW; 2],
+            triangle: Triangle::NEW,
+            noise: Noise::NEW,
+            at: 0,
+            done: 0,
+            sum: 0,
+            next_sum: 0,
+            // It starts settled on what the triangle's first level gives.
+            blocker: [0, other_levels[45] << 15, 0],
+            pulse_levels: std::array::from_fn(|i| level(i, 9552, 8128, 900)),
+            other_levels,
+            samples: Vec::with_capacity(1024),
+        }
+    }
+
+    /// The samples since [`Sound::begin_frame`].
+    pub fn samples(&self) -> &[i16] {
+        &self.samples
+    }
+
+    /// Forgets the last frame's samples.
+    pub fn begin_frame(&mut self) {
+        self.samples.clear();
+    }
+
+    /// Starts counting from the next frame.
+    pub fn end_frame(&mut self, frame: Clock) {
+        self.at = self.at.saturating_sub(frame);
+    }
+
+    /// Writes `$4000-$400F`. It has played up to this moment.
+    pub fn write(&mut self, address: u16, data: u8) {
+        let register = address & 3;
+        match address >> 2 & 3 {
+            i @ (0 | 1) => self.pulses[usize::from(i)].write(register, data),
+            2 => {
+                let t = &mut self.triangle;
+                match register {
+                    0 => t.control = data,
+                    2 => t.wave = t.wave & 0x700 | u16::from(data),
+                    3 => {
+                        t.wave = t.wave & 0xff | u16::from(data & 7) << 8;
+                        t.reload = true;
+                    }
+                    _ => {}
+                }
+            }
+            _ => match register {
+                0 => self.noise.envelope.control = data,
+                2 => {
+                    self.noise.period = NOISE_PERIODS[usize::from(data & 15)] * CYCLE_UNITS;
+                    self.noise.tap = if data & 0x80 != 0 { 8 } else { 13 };
+                }
+                3 => self.noise.envelope.restart = true,
+                _ => {}
+            },
+        }
+    }
+
+    /// The frame counter steps: each time the envelopes, and each second time the sweeps.
+    pub fn step(&mut self, half: bool) {
+        for pulse in &mut self.pulses {
+            pulse.envelope.step();
+        }
+        self.triangle.step_linear();
+        self.noise.envelope.step();
+        if half {
+            self.pulses[0].step_sweep(1);
+            self.pulses[1].step_sweep(0);
+        }
+    }
+
+    /// Plays up to this moment, with what does not change until then: whether each channel's
+    /// length is above zero, and the delta modulation channel's level.
+    pub fn run_to(&mut self, at: Clock, on: [bool; 4], delta: u8) {
+        if at <= self.at {
+            return;
+        }
+        let mut span = i64::from(at - self.at) * UNITS;
+        self.at = at;
+        for (pulse, on) in self.pulses.iter_mut().zip(on) {
+            pulse.active = on && pulse.valid && pulse.envelope.volume() != 0;
+        }
+        self.triangle.gate = on[2] && self.triangle.linear != 0;
+        self.noise.active = on[3] && self.noise.envelope.volume() != 0;
+        while span > 0 {
+            let part = span.min(SAMPLE - self.done);
+            self.play(part, delta);
+            span -= part;
+            if self.done == SAMPLE {
+                self.finish_sample();
+            }
+        }
+    }
+
+    fn play(&mut self, mut span: i64, delta: u8) {
+        while span > 0 {
+            let mut step = span;
+            for pulse in &self.pulses {
+                if pulse.active {
+                    step = step.min(pulse.timer);
+                }
+            }
+            if self.triangle.gate && self.triangle.wave >= 2 {
+                step = step.min(self.triangle.timer);
+            }
+            if self.noise.active {
+                step = step.min(self.noise.timer);
+            }
+            // Each moment counts for the sample it is in and the one after it, less and less for
+            // the first and more and more for the second.
+            let level = self.level(delta);
+            let rise = step * (2 * self.done + step);
+            self.sum += level * (step * 2 * SAMPLE - rise);
+            self.next_sum += level * rise;
+            self.done += step;
+            self.pulses.iter_mut().for_each(|pulse| pulse.advance(step));
+            self.triangle.advance(step);
+            self.noise.advance(step);
+            span -= step;
+        }
+    }
+
+    fn level(&self, delta: u8) -> i64 {
+        let pulses = self.pulses[0].level() + self.pulses[1].level();
+        let others = usize::from(self.triangle.level()) * 3
+            + usize::from(self.noise.level()) * 2
+            + usize::from(delta);
+        self.pulse_levels[usize::from(pulses)] + self.other_levels[others]
+    }
+
+    fn finish_sample(&mut self) {
+        let level = self.sum / (SAMPLE * 2 * SAMPLE);
+        self.sum = std::mem::take(&mut self.next_sum);
+        self.done = 0;
+        let [sum, before, out] = &mut self.blocker;
+        *sum -= *before;
+        *before = level << 15;
+        *sum += *before - *out * 3;
+        *out = *sum >> 15;
+        self.samples.push((*out).clamp(-32768, 32767) as i16);
+    }
+}
+
+impl Default for Sound {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ALL: [bool; 4] = [true; 4];
+
+    /// Plays this many samples, and some more to be sure of it.
+    fn play(sound: &mut Sound, samples: usize) -> Vec<i16> {
+        sound.begin_frame();
+        let clocks = (samples as i64 * SAMPLE / UNITS) as Clock + 448;
+        sound.run_to(sound.at + clocks, ALL, 0);
+        sound.samples()[..samples].to_vec()
+    }
+
+    fn crossings(samples: &[i16]) -> usize {
+        samples.windows(2).filter(|w| w[0] < 0 && w[1] >= 0).count()
+    }
+
+    #[test]
+    fn a_console_that_was_just_turned_on_is_silent() {
+        let mut sound = Sound::new();
+        let samples = play(&mut sound, 2000);
+        assert!(samples[2..].iter().all(|s| s.abs() <= 400), "{:?}", &samples[..8]);
+        assert!(samples[1500..].windows(2).all(|w| w[0].abs_diff(w[1]) <= 1));
+    }
+
+    #[test]
+    fn a_pulse_has_the_frequency_that_its_period_gives() {
+        let mut sound = Sound::new();
+        for (address, data) in [(0x4000, 0xbf), (0x4002, 0xfd), (0x4003, 0)] {
+            sound.write(address, data);
+        }
+        play(&mut sound, 48_000);
+        // 1.789773 MHz / (16 * 254) is 440.4 Hz.
+        let heard = crossings(&play(&mut sound, 48_000));
+        assert!((439..=442).contains(&heard), "{heard}");
+    }
+
+    #[test]
+    fn a_triangle_is_an_octave_below_a_pulse_of_the_same_period() {
+        let mut sound = Sound::new();
+        for (address, data) in [(0x4008, 0xff), (0x400a, 0xfd), (0x400b, 0)] {
+            sound.write(address, data);
+        }
+        sound.step(false);
+        play(&mut sound, 48_000);
+        let heard = crossings(&play(&mut sound, 48_000));
+        assert!((219..=222).contains(&heard), "{heard}");
+    }
+
+    #[test]
+    fn the_steps_that_time_is_played_in_change_nothing() {
+        let (mut whole, mut parts) = (Sound::new(), Sound::new());
+        for sound in [&mut whole, &mut parts] {
+            for (address, data) in [
+                (0x4000, 0x7f),
+                (0x4002, 0x40),
+                (0x4003, 1),
+                (0x400c, 0x3a),
+                (0x400e, 3),
+                (0x4008, 0xff),
+                (0x400a, 0x33),
+                (0x400b, 1),
+            ] {
+                sound.write(address, data);
+            }
+            sound.step(true);
+        }
+        whole.run_to(300_000, ALL, 20);
+        for at in (0..=300_000).step_by(1234).chain([300_000]) {
+            parts.run_to(at, ALL, 20);
+        }
+        assert!(whole.samples().len() > 600);
+        assert_eq!(whole.samples(), parts.samples());
+    }
+
+    #[test]
+    fn a_sweep_down_never_goes_below_zero() {
+        let mut pulse = Pulse::NEW;
+        for (register, data) in [(2, 9), (3, 0), (1, 0x89)] {
+            pulse.write(register, data);
+        }
+        for _ in 0..20 {
+            pulse.step_sweep(1);
+        }
+        assert!(pulse.wave < 8 && !pulse.valid);
+    }
+
+    #[test]
+    fn an_envelope_fades_to_zero_and_stays_there_unless_it_loops() {
+        for (control, last) in [(0x00, 0), (0x20, 15)] {
+            let mut envelope = Envelope { control, restart: true, ..Envelope::NEW };
+            (0..16).for_each(|_| envelope.step());
+            assert_eq!(envelope.volume(), 0);
+            envelope.step();
+            assert_eq!(envelope.volume(), last);
+        }
+    }
+}

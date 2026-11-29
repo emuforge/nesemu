@@ -1,0 +1,28 @@
+[package]
+name = "nesemu"
+description = "nesemu's standalone mode: a window, sound, gamepads and a command line."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+nesemu-core = { path = "../../crates/nesemu-core" }
+winit = "0.30.13"
+glutin = "0.32.3"
+glutin-winit = "0.5.0"
+glow = "0.16"
+gilrs = "0.11.2"
+cpal = "0.18.2"
+sha1 = "0.10"
+zip = { version = "9.9", default-features = false, features = ["deflate"] }
+
+# PipeWire and PulseAudio are reached by cpal's own client, without a system library.
+[target.'cfg(target_os = "linux")'.dependencies]
+cpal = { version = "0.18.2", features = ["pulseaudio"] }

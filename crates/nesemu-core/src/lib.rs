@@ -9,9 +9,12 @@
 
 pub mod apu;
 pub mod board;
+pub mod boards;
 pub mod console;
 pub mod cpu;
+pub mod palette;
 pub mod ppu;
+pub mod sound;
 
 /// What has to be the same for two runs to be the same.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

@@ -1,10 +1,11 @@
 //! The 2A03's sound unit, as far as a program can tell: lengths, the frame counter, the delta
-//! modulation channel and its DMA's schedule. It makes no sound yet.
+//! modulation channel and its DMA's schedule. What is heard is in `sound.rs`.
 //!
 //! Ported from Nestopia's `NstApu.cpp` and `NstApu.hpp` (`ATTRIBUTION.md`). The DMA itself reads
 //! memory, so it is with the console.
 
 use crate::cpu::{CYCLE, Clock, IrqSource, NEVER, Wires};
+use crate::sound::Sound;
 
 /// When the frame's interrupt comes after `$4017` is written. It is there for three cycles.
 const FRAME_IRQ: Clock = 29830 * CYCLE;
@@ -100,6 +101,8 @@ pub struct Apu {
     phantom_until: Clock,
     /// The two pulse channels, the triangle and the noise.
     lengths: [Length; 4],
+    /// What is heard.
+    pub sound: Sound,
     /// When the delta modulation channel next plays a bit.
     pub dmc_at: Clock,
     /// The delta modulation channel.
@@ -124,6 +127,7 @@ impl Apu {
             irq_shown_until: 0,
             phantom_until: 0,
             lengths: [Length::default(); 4],
+            sound: Sound::new(),
             dmc_at: RATES[0] * CYCLE,
             dmc: Dmc {
                 ctrl: 0,
@@ -158,13 +162,20 @@ impl Apu {
     /// Steps the frame counter up to this moment, without it.
     pub fn run_to(&mut self, at: Clock) {
         while self.step_at < at {
-            self.step_lengths(self.step & 1 != 0);
+            self.play_to(self.step_at);
+            self.step_channels(self.step & 1 != 0);
             self.step = (self.step + 1) & 3;
             self.step_at += STEPS[usize::from(self.ctrl >> 7)][self.step];
         }
+        self.play_to(at);
     }
 
-    fn step_lengths(&mut self, half: bool) {
+    fn play_to(&mut self, at: Clock) {
+        self.sound.run_to(at, self.lengths.map(|length| length.count != 0), self.dmc.level);
+    }
+
+    fn step_channels(&mut self, half: bool) {
+        self.sound.step(half);
         if half {
             self.lengths.iter_mut().for_each(Length::step);
         }
@@ -213,15 +224,18 @@ impl Apu {
             0x4000 | 0x4004 | 0x400c => {
                 self.run_to(now + 1);
                 self.lengths[channel].halted = data & 0x20 != 0;
+                self.sound.write(address, data);
             }
             0x4008 => {
                 self.run_to(now);
                 self.lengths[channel].halted = data & 0x80 != 0;
+                self.sound.write(address, data);
             }
             0x4003 | 0x4007 | 0x400b | 0x400f => {
                 let apart = self.step_at != now;
                 self.run_to(now + 1);
                 self.lengths[channel].load(data, apart);
+                self.sound.write(address, data);
             }
             0x4010 => {
                 self.dmc.ctrl = data;
@@ -236,7 +250,10 @@ impl Apu {
             }
             0x4012 => self.dmc.start = 0xc000 | u16::from(data) << 6,
             0x4013 => self.dmc.length = (u16::from(data) << 4) + 1,
-            _ => self.run_to(now),
+            _ => {
+                self.run_to(now);
+                self.sound.write(address, data);
+            }
         }
     }
 
@@ -322,7 +339,7 @@ impl Apu {
         }
         if data & FIVE_STEPS != 0 {
             self.irq_at = NEVER;
-            self.step_lengths(true);
+            self.step_channels(true);
         } else {
             self.irq_at = at + FRAME_IRQ;
         }
@@ -331,6 +348,9 @@ impl Apu {
     /// Plays a bit. It says when that was if it took the last bit and left a byte to be read.
     pub fn play_bit(&mut self) -> Option<Clock> {
         let at = self.dmc_at;
+        if self.dmc.playing.is_some() {
+            self.run_to(at);
+        }
         self.dmc_at += self.dmc.rate;
         let dmc = &mut self.dmc;
         if let Some(byte) = &mut dmc.playing {
@@ -393,6 +413,7 @@ impl Apu {
 
     /// Starts counting from the next frame. Everything that was due in this one is done.
     pub fn end_frame(&mut self, frame: Clock) {
+        self.sound.end_frame(frame);
         self.dmc_at -= frame;
         self.step_at -= frame;
         if self.irq_at != NEVER {

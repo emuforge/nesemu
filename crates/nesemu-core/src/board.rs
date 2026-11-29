@@ -5,12 +5,20 @@ use std::fmt;
 
 /// A cartridge's board. It is a type parameter of the console, so that each board gets code of
 /// its own with direct calls.
-pub trait Board {
+pub trait Board: Clone + Send + 'static {
+    /// Whether the PPU has to keep up with each instruction, as the board watches its addresses.
+    const WATCHES: bool = false;
     /// Reads the program, at `$8000-$FFFF`.
     fn program(&mut self, address: u16) -> u8;
     /// Reads `$4020-$7FFF`, or nothing when nothing answers there.
     #[inline(always)]
     fn read(&mut self, _wires: &mut Wires, _address: u16) -> Option<u8> {
+        None
+    }
+    /// How far ahead of now the PPU has to be before this write, if the write can change what it
+    /// sees.
+    #[inline(always)]
+    fn before_write(&self, _now: Clock, _address: u16, _data: u8) -> Option<Clock> {
         None
     }
     /// Writes to `$4020-$FFFF`.
@@ -33,6 +41,17 @@ pub trait Board {
     /// Dot 320 of a line that is drawn, and of the one before the first.
     #[inline(always)]
     fn sprites_end(&mut self, _wires: &mut Wires) {}
+    /// Starts counting from the next frame.
+    #[inline(always)]
+    fn end_frame(&mut self, _frame: Clock) {}
+    /// The memory that a battery keeps, if there is any.
+    fn battery(&self) -> Option<&[u8]> {
+        None
+    }
+    /// The same, to put back what was kept.
+    fn battery_mut(&mut self) -> Option<&mut [u8]> {
+        None
+    }
 }
 
 /// Why a game cannot be used.
@@ -44,6 +63,8 @@ pub enum LoadError {
     TooShort,
     /// The cartridge's board is not emulated yet.
     Mapper(u16),
+    /// The cartridge has a chip that is a variant of one that works, and is not emulated yet.
+    Chip(&'static str),
     /// The cartridge has an amount of memory that its board cannot have.
     Size,
 }
@@ -54,6 +75,7 @@ impl fmt::Display for LoadError {
             Self::NotACartridge => write!(f, "This is not an NES game (it has no iNES header)."),
             Self::TooShort => write!(f, "This game's file is incomplete."),
             Self::Mapper(n) => write!(f, "This game's cartridge (mapper {n}) does not work yet."),
+            Self::Chip(name) => write!(f, "This game's cartridge ({name}) does not work yet."),
             Self::Size => write!(f, "This game's cartridge has an unexpected amount of memory."),
         }
     }
@@ -66,12 +88,22 @@ impl std::error::Error for LoadError {}
 pub struct Cartridge {
     /// The number of its kind of board.
     pub mapper: u16,
+    /// Which variant of that board, if the header says so.
+    pub submapper: u8,
     /// Whether the two name tables are side by side, and not one above the other.
     pub side_by_side: bool,
+    /// Whether the cartridge has memory for four name tables.
+    pub four_screens: bool,
     /// The program.
     pub program: Vec<u8>,
     /// The patterns. A cartridge without any has memory for them.
     pub patterns: Vec<u8>,
+    /// How much memory there is for patterns, if there are none.
+    pub pattern_ram: usize,
+    /// How much memory there is at `$6000-$7FFF`, in all its banks.
+    pub work: usize,
+    /// Whether a battery keeps that memory.
+    pub battery: bool,
 }
 
 impl Cartridge {
@@ -94,11 +126,24 @@ impl Cartridge {
         let (program, rest) =
             rest.split_at_checked(usize::from(header[4]) * 0x4000).ok_or(LoadError::TooShort)?;
         let patterns = rest.get(..usize::from(header[5]) * 0x2000).ok_or(LoadError::TooShort)?;
+        // A size of 64 bytes, doubled this many times. Zero is none.
+        let size = |shift: u8| if shift & 15 == 0 { 0 } else { 64usize << (shift & 15) };
+        let (work, pattern_ram) = if new {
+            (size(header[10]) + size(header[10] >> 4), size(header[11]) + size(header[11] >> 4))
+        } else {
+            // The old format hardly ever says how much there is, so it has 8 KiB unless it does.
+            (usize::from(header[8]).max(1) * 0x2000, 0x2000)
+        };
         Ok(Self {
             mapper,
+            submapper: if new { header[8] >> 4 } else { 0 },
             side_by_side: header[6] & 1 != 0,
+            four_screens: header[6] & 8 != 0,
             program: program.to_vec(),
             patterns: patterns.to_vec(),
+            pattern_ram,
+            work,
+            battery: header[6] & 2 != 0,
         })
     }
 }

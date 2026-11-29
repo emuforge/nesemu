@@ -7,6 +7,7 @@
 use crate::{
     apu::Apu,
     board::{Board, Cartridge, LoadError, Nrom},
+    boards::{Axrom, Banked, Cnrom, Mmc1, Mmc3, Uxrom},
     cpu::{Bus, CYCLE, Clock, Cpu, NEVER, Wires},
     ppu::{self, DOT, HEIGHT, LINE, Ppu, VBLANK_END, WIDTH, ctrl, mask, status},
 };
@@ -96,6 +97,10 @@ impl<B: Board> Bus for Machine<B> {
             self.apu.raise_irq(wires, wires.now);
         }
         self.apu.run_abort(wires);
+        if B::WATCHES {
+            self.ppu.run_to(wires, &mut self.board, wires.now);
+            return wires.now + 1;
+        }
         let next = self.apu.next();
         // What halts the very next cycle is left to its read.
         if next <= wires.now { wires.now + CYCLE } else { next }
@@ -245,7 +250,12 @@ impl<B: Board> Machine<B> {
                 self.dma(wires, 0);
                 self.apu.write_frame_counter(wires, data);
             }
-            0x4020.. => self.board.write(wires, address, data),
+            0x4020.. => {
+                if let Some(ahead) = self.board.before_write(wires.now, address, data) {
+                    self.update(wires, ahead);
+                }
+                self.board.write(wires, address, data);
+            }
             _ => {}
         }
     }
@@ -684,7 +694,6 @@ impl<B: Board> Machine<B> {
     /// Brings everything to the end of the frame, and counts from the next one.
     fn end_frame(&mut self, wires: &mut Wires) {
         self.ppu.end_frame(wires, &mut self.board);
-        self.apu.run_to(wires.now);
         let frame = wires.frame;
         while self.apu.dmc_at < frame {
             let to = self.apu.dmc_at + 2 * CYCLE;
@@ -694,7 +703,9 @@ impl<B: Board> Machine<B> {
         if load_at != 0 && load_at < frame {
             self.run_first_read(wires, load_at + 2 * CYCLE, 0);
         }
+        self.apu.run_to(wires.now);
         self.apu.end_frame(frame);
+        self.board.end_frame(frame);
         self.strobe_at = self.strobe_at.saturating_sub(frame);
     }
 }
@@ -739,6 +750,7 @@ impl<B: Board> Console<B> {
             }
             pad.buttons = held;
         }
+        self.machine.apu.sound.begin_frame();
         self.machine.ppu.begin_frame(&mut self.cpu.wires);
         self.cpu.run_frame(&mut self.machine);
         self.machine.end_frame(&mut self.cpu.wires);
@@ -751,10 +763,84 @@ impl<B: Board> Console<B> {
         &self.machine.ppu.picture
     }
 
+    /// The last frame's sound: one channel, at [`crate::sound::RATE`].
+    pub fn sound(&self) -> &[i16] {
+        self.machine.apu.sound.samples()
+    }
+
     /// The console's 2 KiB of memory.
     pub fn ram(&self) -> &[u8; 0x800] {
         &self.cpu.wires.ram
     }
+}
+
+/// A console with any cartridge in it. Each kind of board has code of its own behind this, so it
+/// costs one indirect call a frame.
+pub trait Nes: Send {
+    /// See [`Console::run_frame`].
+    fn run_frame(&mut self, buttons: [u8; 2]);
+    /// See [`Console::picture`].
+    fn picture(&self) -> &[u16; WIDTH * HEIGHT];
+    /// See [`Console::sound`].
+    fn sound(&self) -> &[i16];
+    /// See [`Console::ram`].
+    fn ram(&self) -> &[u8; 0x800];
+    /// The memory that the cartridge's battery keeps, if it has one.
+    fn battery(&self) -> Option<&[u8]>;
+    /// Puts back what the battery kept. It changes nothing when the size is not the same, and
+    /// says whether it was.
+    fn load_battery(&mut self, kept: &[u8]) -> bool;
+    /// This console as it is now.
+    fn copy(&self) -> Box<dyn Nes>;
+}
+
+impl<B: Board> Nes for Console<B> {
+    fn run_frame(&mut self, buttons: [u8; 2]) {
+        Console::run_frame(self, buttons);
+    }
+    fn picture(&self) -> &[u16; WIDTH * HEIGHT] {
+        Console::picture(self)
+    }
+    fn sound(&self) -> &[i16] {
+        Console::sound(self)
+    }
+    fn ram(&self) -> &[u8; 0x800] {
+        Console::ram(self)
+    }
+    fn battery(&self) -> Option<&[u8]> {
+        self.machine.board.battery()
+    }
+    fn load_battery(&mut self, kept: &[u8]) -> bool {
+        match self.machine.board.battery_mut() {
+            Some(memory) if memory.len() == kept.len() => {
+                memory.copy_from_slice(kept);
+                true
+            }
+            _ => false,
+        }
+    }
+    fn copy(&self) -> Box<dyn Nes> {
+        Box::new(self.clone())
+    }
+}
+
+/// Turns the console on with a game. `ram_fill` is what its memory has at first.
+pub fn load(file: &[u8], ram_fill: u8) -> Result<Box<dyn Nes>, LoadError> {
+    fn on<B: Board>(board: B, ram_fill: u8) -> Box<dyn Nes> {
+        Box::new(Console::new(board, ram_fill))
+    }
+    let c = Cartridge::read(file)?;
+    Ok(match (c.mapper, c.submapper) {
+        (0, _) => on(Nrom::new(&c)?, ram_fill),
+        (1, _) => on(Banked::new(&c, Mmc1::NEW)?, ram_fill),
+        (2, _) => on(Banked::new(&c, Uxrom)?, ram_fill),
+        (3, _) => on(Banked::new(&c, Cnrom)?, ram_fill),
+        (4, 1) => return Err(LoadError::Chip("MMC6")),
+        (4, 3) => return Err(LoadError::Chip("MC-ACC")),
+        (4, _) => on(Banked::new(&c, Mmc3::NEW)?, ram_fill),
+        (7, _) => on(Banked::new(&c, Axrom)?, ram_fill),
+        (n, _) => return Err(LoadError::Mapper(n)),
+    })
 }
 
 #[cfg(test)]

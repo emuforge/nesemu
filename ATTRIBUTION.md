@@ -24,9 +24,13 @@ its problems here, and not to them.
     `source/core/NstCpu.cpp` and `NstCpu.hpp`;
   - the picture, for NTSC (`crates/nesemu-core/src/ppu.rs`, and its registers
     in `console.rs`), from `source/core/NstPpu.cpp` and `NstPpu.hpp`;
-  - the sound unit's timing and DMA, for NTSC and without its sound
-    (`crates/nesemu-core/src/apu.rs` and `console.rs`), from
-    `source/core/NstApu.cpp` and `NstApu.hpp`;
+  - the sound unit, for NTSC (`crates/nesemu-core/src/apu.rs`, `sound.rs` and
+    `console.rs`), from `source/core/NstApu.cpp` and `NstApu.hpp`;
+  - the boards of mappers 1, 2, 3, 4 and 7 (`crates/nesemu-core/src/boards.rs`),
+    from `NstBoardMmc1`, `NstBoardUxRom`, `NstBoardCxRom`, `NstBoardMmc3` and
+    `NstBoardAxRom` in `source/core/board`, and `source/core/NstTimer.hpp`;
+  - the colours (`crates/nesemu-core/src/palette.rs`), from
+    `source/core/NstVideoRenderer.cpp`;
   - the controllers, frames and reads of nothing
     (`crates/nesemu-core/src/console.rs`), from `source/core/NstMachine.cpp`,
     `source/core/input/NstInpPad.cpp` and `source/core/board/NstBoard.cpp`.

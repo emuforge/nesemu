@@ -2,7 +2,12 @@
 
 A Nintendo Entertainment System emulator core in Rust, part of [emuforge](https://emuforge.org).
 
-It has only just been started: `docs/status.md` says what works.
+It is early: `docs/status.md` says what works.
+
+```
+cargo build --release
+target/release/nesemu game.zip       # or game.nes; --help has the keys
+```
 
 - **Documentation:** <https://emuforge.org/nesemu/>
 - **What games do on it:** <https://emuforge.org/emulators/nesemu/compatibility/>
