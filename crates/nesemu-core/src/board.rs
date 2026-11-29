@@ -103,6 +103,11 @@ impl Cartridge {
     }
 }
 
+/// What name tables have when the console is turned on. On hardware it varies. This is the
+/// base's choice, and games that read them before they write them can show it: Lunar Pool adds
+/// what it reads to a number that it keeps.
+pub const NAMES_AT_POWER_ON: u8 = 0xff;
+
 /// NROM, mapper 0: 16 or 32 KiB of program, and 8 KiB of patterns.
 #[derive(Clone, Debug)]
 pub struct Nrom {
@@ -136,7 +141,7 @@ impl Nrom {
             program,
             patterns,
             patterns_are_ram: cartridge.patterns.is_empty(),
-            names: Box::new([0; 0x800]),
+            names: Box::new([NAMES_AT_POWER_ON; 0x800]),
             name_bit: if cartridge.side_by_side { 10 } else { 11 },
         })
     }
@@ -215,8 +220,14 @@ mod tests {
             let mut board = Nrom::new(&cartridge).unwrap();
             board.write_name(0x2003, 7);
             assert_eq!(board.name(0x2003 + same), 7);
-            assert_eq!(board.name(0x2003 + (0xc00 - same)), 0);
+            assert_eq!(board.name(0x2003 + (0xc00 - same)), NAMES_AT_POWER_ON);
         }
+    }
+
+    #[test]
+    fn name_tables_have_what_the_base_gives_them_when_the_console_is_turned_on() {
+        let mut board = Nrom::new(&Cartridge::read(&file(1, 1, [0, 0])).unwrap()).unwrap();
+        assert!((0x2000..0x3000).all(|address| board.name(address) == 0xff));
     }
 
     #[test]
