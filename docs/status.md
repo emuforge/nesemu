@@ -2,8 +2,8 @@
 
 What works today, and what does not. `ROADMAP.md` says what comes next.
 
-It runs NTSC games with mappers 0, 1, 2, 3, 4, 7, 9, 13, 34 (BNROM only),
-47, 66, 118, 119 and 206, with sound, as a library and
+It runs NTSC games with mappers 0, 1, 2, 3, 4, 7, 9, 13, 18, 34 (BNROM
+only), 47, 66, 69, 118, 119 and 206, with sound, as a library and
 in a standalone app. The base and its license are in `ATTRIBUTION.md`.
 
 - **Accuracy:** all 147 tests of AccuracyCoin (commit `fa5e1346`) pass, as they
@@ -14,8 +14,8 @@ in a standalone app. The base and its license are in `ATTRIBUTION.md`.
   NTSC. There is no fast version. The colours are those of the base's standard
   decoder.
 - **Sound:** all five channels, at 48 kHz. No cartridge's own sound chip.
-- **Cartridges:** NROM, MMC1, MMC2, UxROM, CNROM, CPROM, AxROM, BNROM, GxROM and
-  DxROM, and MMC3 with its variants MC-ACC, MMC6, TxSROM, TQROM and QJ. MMC6 is
+- **Cartridges:** NROM, MMC1, MMC2, UxROM, CNROM, CPROM, AxROM, BNROM, GxROM,
+  DxROM, SS88006 (without its speech) and FME-7 (without a 5B's sound), and MMC3 with its variants MC-ACC, MMC6, TxSROM, TQROM and QJ. MMC6 is
   the only one with MMC3's revision A, as a header does not name it. Only
   BNROM, CPROM and GxROM have bus conflicts. The board is the one that the header names, even when the
   header is wrong.

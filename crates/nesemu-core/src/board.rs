@@ -9,6 +9,8 @@ use std::fmt;
 pub trait Board: Clone + Send + 'static {
     /// Whether the PPU has to keep up with each instruction, as the board watches its addresses.
     const WATCHES: bool = false;
+    /// Whether the board counts the processor's cycles, and so has to see each instruction's end.
+    const COUNTS: bool = false;
     /// Reads the program, at `$8000-$FFFF`.
     fn program(&mut self, address: u16) -> u8;
     /// Reads `$4020-$7FFF`, or nothing when nothing answers there.
@@ -42,6 +44,8 @@ pub trait Board: Clone + Send + 'static {
     /// Dot 320 of a line that is drawn, and of the one before the first.
     #[inline(always)]
     fn sprites_end(&mut self, _wires: &mut Wires) {}
+    /// Counts the processor's cycles until now.
+    fn count_cycles(&mut self, _wires: &mut Wires) {}
     /// Starts counting from the next frame.
     #[inline(always)]
     fn end_frame(&mut self, _frame: Clock) {}
@@ -118,9 +122,11 @@ impl Cartridge {
             7 => "AxROM",
             9 => "MMC2",
             13 => "CPROM",
+            18 => "SS88006",
             34 => "BNROM",
             47 => "QJ",
             66 => "GxROM",
+            69 => "FME-7",
             118 => "TxSROM",
             119 => "TQROM",
             206 => "DxROM",

@@ -9,6 +9,7 @@ use forge_state::{StateIo, Stateful};
 use crate::{
     apu::Apu,
     board::{Board, Cartridge, LoadError, Nrom},
+    boards::counters::{Fme7, Ss88006},
     boards::{Axrom, Banked, Bnrom, Cnrom, Cprom, Dxrom, Gxrom, Mmc1, Mmc2, Mmc3, Uxrom},
     cpu::{Bus, CYCLE, Clock, Cpu, NEVER, Wires},
     ppu::{self, DOT, HEIGHT, LINE, Ppu, VBLANK_END, WIDTH, ctrl, mask, status},
@@ -90,6 +91,9 @@ impl<B: Board> Bus for Machine<B> {
     }
 
     fn run(&mut self, wires: &mut Wires) -> Clock {
+        if B::COUNTS {
+            self.board.count_cycles(wires);
+        }
         // The PPU comes first, as in the base. The cycles that DMA takes below are for the next
         // instruction to see: an interrupt in them is not one that this instruction has seen.
         if B::WATCHES {
@@ -104,7 +108,7 @@ impl<B: Board> Bus for Machine<B> {
             self.apu.raise_irq(wires, wires.now);
         }
         self.apu.run_abort(wires);
-        if B::WATCHES {
+        if B::WATCHES || B::COUNTS {
             return wires.now + 1;
         }
         let next = self.apu.next();
@@ -900,10 +904,12 @@ pub fn load(file: &[u8], ram_fill: u8) -> Result<Box<dyn Nes>, LoadError> {
             let c = Cartridge { pattern_ram: 0x4000, ..c };
             on(Banked::new(&c, Cprom)?, ram_fill)
         }
+        (18, _) => on(Banked::new(&c, Ss88006::NEW)?, ram_fill),
         // With patterns, it is another board.
         (34, _) if c.patterns.is_empty() => on(Banked::new(&c, Bnrom)?, ram_fill),
         (47, _) => on(Banked::new(&c, Mmc3::QJ)?, ram_fill),
         (66, _) => on(Banked::new(&c, Gxrom)?, ram_fill),
+        (69, _) => on(Banked::new(&c, Fme7::NEW)?, ram_fill),
         (118, _) => on(Banked::new(&c, Mmc3::TXSROM)?, ram_fill),
         (119, _) => on(Banked::new(&c, Mmc3::TQROM)?, ram_fill),
         (206, _) => on(Banked::new(&c, Dxrom::NEW)?, ram_fill),
@@ -1016,7 +1022,7 @@ mod tests {
             file.extend((0..usize::from(patterns) * 0x2000).map(|i| ((i * 7) >> 3) as u8));
             file
         };
-        [0, 1, 2, 3, 4, 7, 9, 13, 34, 47, 66, 118, 119, 206]
+        [0, 1, 2, 3, 4, 7, 9, 13, 18, 34, 47, 66, 69, 118, 119, 206]
             .map(|mapper| (mapper, file(mapper)))
             .into()
     }
@@ -1130,6 +1136,8 @@ mod tests {
                     let c = Cartridge { pattern_ram: 0x4000, ..c };
                     add!(Banked::new(&c, Cprom));
                 }
+                18 => add!(Banked::new(&c, Ss88006::NEW)),
+                69 => add!(Banked::new(&c, Fme7::NEW)),
                 34 => add!(Banked::new(&c, Bnrom)),
                 47 => add!(Banked::new(&c, Mmc3::QJ)),
                 119 => add!(Banked::new(&c, Mmc3::TQROM)),
@@ -1145,7 +1153,7 @@ mod tests {
         assert_eq!(shapes, RECORDED);
     }
 
-    const RECORDED: [(u8, u64); 15] = [
+    const RECORDED: [(u8, u64); 17] = [
         (0, 12574323497332282798),
         (1, 546414046220618680),
         (2, 17993804701814046358),
@@ -1154,9 +1162,11 @@ mod tests {
         (7, 1234394160802227416),
         (9, 5188390622105709104),
         (13, 12065023241978711024),
+        (18, 15761684692617405508),
         (34, 17993804701814046358),
         (47, 10967090666424763311),
         (66, 17993804701814046358),
+        (69, 2486997153187284345),
         (118, 15064261824593041950),
         (119, 15064261824593041950),
         (206, 15469944073375530797),

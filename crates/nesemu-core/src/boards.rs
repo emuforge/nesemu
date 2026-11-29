@@ -10,6 +10,8 @@ use crate::cpu::{CYCLE, Clock, IrqSource, Wires};
 use crate::ppu::DOT;
 use forge_state::{StateIo, Stateful};
 
+pub mod counters;
+
 /// Which of the cartridge's name tables is seen at each of the four addresses.
 type Names = [u8; 4];
 const HORIZONTAL: Names = [0, 0, 1, 1];
@@ -184,6 +186,8 @@ impl Memory {
 pub trait Mapper: Clone + Send + 'static {
     /// Whether the board has to see each address of the PPU as soon as it is there.
     const WATCHES: bool = false;
+    /// Whether the board counts the processor's cycles.
+    const COUNTS: bool = false;
     /// Sets the banks that are seen when the console is turned on.
     fn power_on(&mut self, _memory: &mut Memory) {}
     /// See [`Board::before_write`].
@@ -208,6 +212,8 @@ pub trait Mapper: Clone + Send + 'static {
     /// See [`Board::address_changed`].
     #[inline(always)]
     fn address_changed(&mut self, _wires: &mut Wires, _address: u16, _at: Clock) {}
+    /// See [`Board::count_cycles`].
+    fn count_cycles(&mut self, _wires: &mut Wires) {}
     /// See [`Board::end_frame`].
     fn end_frame(&mut self, _frame: Clock) {}
     /// Saves or loads the mapper's own registers.
@@ -232,6 +238,7 @@ impl<M: Mapper> Banked<M> {
 
 impl<M: Mapper> Board for Banked<M> {
     const WATCHES: bool = M::WATCHES;
+    const COUNTS: bool = M::COUNTS;
 
     #[inline(always)]
     fn program(&mut self, address: u16) -> u8 {
@@ -278,6 +285,9 @@ impl<M: Mapper> Board for Banked<M> {
     #[inline(always)]
     fn address_changed(&mut self, wires: &mut Wires, address: u16, at: Clock) {
         self.mapper.address_changed(wires, address, at);
+    }
+    fn count_cycles(&mut self, wires: &mut Wires) {
+        self.mapper.count_cycles(wires);
     }
     fn end_frame(&mut self, frame: Clock) {
         self.mapper.end_frame(frame);
@@ -808,7 +818,7 @@ mod tests {
     use super::*;
 
     /// A cartridge whose every 8 KiB of program, and 1 KiB of patterns, is full of its number.
-    fn cartridge(program: usize, patterns: usize) -> Cartridge {
+    pub fn cartridge(program: usize, patterns: usize) -> Cartridge {
         let full = |n: usize, size| (0..n).flat_map(|i| vec![i as u8; size]).collect();
         Cartridge {
             mapper: 0,
@@ -823,11 +833,11 @@ mod tests {
         }
     }
 
-    fn wires() -> Wires {
+    pub fn wires() -> Wires {
         crate::cpu::Cpu::new(Box::new([0; 0x800]), 1000).wires
     }
 
-    fn programs<M: Mapper>(board: &mut Banked<M>) -> [u8; 4] {
+    pub fn programs<M: Mapper>(board: &mut Banked<M>) -> [u8; 4] {
         [0x8000, 0xa000, 0xc000, 0xe000].map(|a| board.program(a))
     }
 
