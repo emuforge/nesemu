@@ -1,7 +1,8 @@
 # Attribution
 
 halfdot is a port, and so a derived work, of the project below. Its authors did the
-research that this emulator rests on.
+research that this emulator rests on. They have no part in halfdot: please report
+its problems here, and not to them.
 
 ## The base
 

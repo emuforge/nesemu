@@ -1,22 +1,40 @@
 # Features
 
-Every feature that established Nintendo Entertainment System emulators have, from the survey. **State**
-is *done*, *planned*, or *left out* with the reason. Nothing common is missing
-from this list.
+halfdot has the
+[base](https://github.com/emuforge/harness/blob/main/guides/commandments.md#the-base)
+that every emuforge core has, and emulates the Nintendo Entertainment System's hardware. **State** is
+*done*, *planned*, *to be surveyed*, or *not for this console* with the reason.
+
+## The base
 
 | Feature | State |
 |---|---|
-| Games with and without added headers | planned |
-| Both regions (NTSC and PAL) | planned |
-| Every common cartridge type and special chip, each named here | to be surveyed |
-| Controllers and other devices, each named here | to be surveyed |
-| Battery saves | planned |
-| Savestates | planned |
-| Rewind, fast forward, run-ahead | planned |
-| Playing back movies | planned |
-| Recording movies | to be surveyed |
-| Cheats | to be surveyed |
-| Patches applied as a game is loaded (IPS, BPS) | to be surveyed |
-| Palettes, shaders, scaling and aspect ratios | to be surveyed |
-| Netplay | to be surveyed |
-| Achievements | to be surveyed |
+| One binary with standard wrapping: standalone, `--core`, C API and libretro | planned |
+| A game from its file on the command line, and the base's options | planned |
+| The menu overlay: pause, savestates, settings, reset and quit | planned |
+| Window and fullscreen, aspect ratio, VSync, frame rate on screen, screenshots | planned |
+| Sound and volume | planned |
+| Gamepads on every port, plugged in at any time, and the keyboard | planned |
+| Standard button mapping, with every control able to be mapped again | planned |
+| The console's own saves | planned |
+| Ten savestate slots for each game, with pictures, and starting from a state | planned |
+| Settings kept between runs, and changed while a game runs | planned |
+| Rewind and fast forward, from forge | planned |
+| What the base has for some consoles (3D picture options, widescreen, rumble, disc speed, CPU choice, host performance) | to be surveyed |
+
+## The console's hardware
+
+| Hardware | State |
+|---|---|
+| The usual file formats, with and without added headers | planned |
+| Each region (such as NTSC and PAL) | planned |
+| Each cartridge type and special chip, or kind of disc, named here | to be surveyed |
+| Each controller and other device, named here | to be surveyed |
+
+## Extras
+
+Everything else is an
+[extra](https://github.com/emuforge/harness/blob/main/guides/commandments.md#extras):
+an optional crate that plugs in. The plug points that halfdot has are named here.
+There are none yet. Playing back movies to test
+the core is the lab's work.
