@@ -1,5 +1,5 @@
 //! Cartridges with a menu and many games, whose one or two registers choose the game and then its
-//! banks: mappers 41, 46, 228 and 234.
+//! banks: mappers 41, 46, 212, 228 and 234.
 //!
 //! Ported from Nestopia's `NstBoardCaltron`, `NstBoardRumbleStation`, `NstBoardAe` and
 //! `NstBoardAveD1012` (`ATTRIBUTION.md`). Where they differ, they are as in the hardware documentation that each
@@ -94,6 +94,46 @@ impl Mapper for Multicart {
 }
 
 forge_state::state_fields!(Multicart { game, banks });
+
+/// Mapper 212: one register, of address bits. Cartridges have solder pads that choose a menu, and
+/// what they are is not known: here they are 0. The base cannot read them, nor the bit beside
+/// them. See <https://www.nesdev.org/wiki/INES_Mapper_212>.
+#[derive(Clone, Copy, Debug)]
+pub struct SuperHik;
+
+impl SuperHik {
+    fn set(memory: &mut Memory, address: u16) {
+        let bank = usize::from(address & 7);
+        if address & 0x4000 != 0 {
+            memory.map_program(0, 4, bank >> 1);
+        } else {
+            memory.map_program(0, 2, bank);
+            memory.map_program(2, 2, bank);
+        }
+        memory.map_patterns(0, 8, bank);
+        memory.name_banks = if address & 8 != 0 { HORIZONTAL } else { VERTICAL };
+    }
+}
+
+impl Mapper for SuperHik {
+    fn power_on(&mut self, memory: &mut Memory) {
+        Self::set(memory, 0xffff);
+    }
+    fn before_write(&self, _now: Clock, _address: u16, _data: u8) -> Option<Clock> {
+        Some(1)
+    }
+    fn write(&mut self, memory: &mut Memory, _wires: &mut Wires, address: u16, _data: u8) {
+        Self::set(memory, address);
+    }
+    fn read(&mut self, _: &mut Memory, wires: &mut Wires, address: u16) -> Option<u8> {
+        let bit = if address & 0x10 == 0 { 0x80 } else { 0 };
+        (address >= 0x6000).then_some(wires.bus & 0x70 | bit)
+    }
+    fn write_low(&mut self, _: &mut Memory, _: &mut Wires, _: u16, _: u8) {}
+    fn reset(&mut self, memory: &mut Memory) {
+        Self::set(memory, 0xffff);
+    }
+}
 
 /// Action 52 and Cheetahmen II, mapper 228: one register, of address bits and two bits of what is
 /// written. It starts as if 0 was written to `$8000`, and after a reset too.
@@ -297,5 +337,25 @@ mod tests {
         board.write(&mut wires(), 0xff80, 0xff);
         let banks = board.memory.program_banks;
         assert_eq!(banks[0] / 0x8000, 5 + 16, "the program answers a write too");
+    }
+
+    #[test]
+    fn mapper_212_has_one_bank_for_all_in_its_address_and_a_bit_that_can_be_read() {
+        let mut board = Banked::new(&cartridge(16, 64), SuperHik).unwrap();
+        assert_eq!((programs(&mut board), board.pattern(0)), ([12, 13, 14, 15], 56));
+        for (address, program, patterns, names) in
+            [(0xbff5, [10, 11, 10, 11], 40, VERTICAL), (0xc00d, [8, 9, 10, 11], 40, HORIZONTAL)]
+        {
+            assert_eq!(board.before_write(0, address, 0), Some(1));
+            board.write(&mut wires(), address, 0);
+            assert_eq!((programs(&mut board), board.pattern(0)), (program, patterns));
+            assert_eq!(board.memory.name_banks, names);
+        }
+        let mut on = wires();
+        on.bus = 0x6f;
+        let reads = [0x6000, 0x7fef, 0x6010, 0x5fff].map(|at| board.read(&mut on, at));
+        assert_eq!(reads, [Some(0xe0), Some(0xe0), Some(0x60), None]);
+        board.reset();
+        assert_eq!(programs(&mut board), [12, 13, 14, 15]);
     }
 }

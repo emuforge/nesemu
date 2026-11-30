@@ -1,13 +1,15 @@
-//! Boards that only latch a few bits, nearly all of them in one register: mappers 11, 38, 70, 72,
-//! 77, 78, 79, 86, 87, 89, 92, 93, 94, 97, 113, 133, 140, 144, 148, 152, 180, 184 and 185, and
-//! 34's NINA-001. They are one type, so that this rarely used code is there only once for each
+//! Boards that only latch a few bits, nearly all of them in one register: mappers 11, 27, 38,
+//! 70, 72, 77, 78, 79, 81, 86, 87, 89, 92, 93, 94, 97, 113, 133, 140, 144, 145, 148, 152, 180,
+//! 184, 185, 216, 240 and 244, and 34's NINA-001. They are one type, so that this rarely used code is there only once for each
 //! kind of console.
 //!
 //! Ported from Nestopia's `NstBoardDiscrete`, `NstBoardJalecoJf11`, `NstBoardJalecoJf13`,
 //! `NstBoardJalecoJf16`, `NstBoardJalecoJf17`, `NstBoardJalecoJf19`, `NstBoardIremHolyDiver`,
 //! `NstBoardIremKaiketsu`, `NstBoardIremLrog017`, `NstBoardSunsoft1`, `NstBoardSunsoft2`,
 //! `NstBoardNihon`, `NstBoardUxRom`, `NstBoardCxRom`, `NstBoardAgci`, `NstBoardAveNina`,
-//! `NstBoardHes`, `NstBoardSachenSa0037` and `NstBoardSachenSa72008` (`ATTRIBUTION.md`).
+//! `NstBoardHes`, `NstBoardSachenSa0037`, `NstBoardSachenSa72008`,
+//! `NstBoardSachenSa72007`, `NstBoardNtdec`, `NstBoardUnlCc21`, `NstBoardRcm`,
+//! `NstBoardCneShlz` and `NstBoardCneDecathlon` (`ATTRIBUTION.md`).
 
 use super::{HORIZONTAL, Mapper, Memory, VERTICAL};
 use crate::cpu::{Clock, Wires};
@@ -45,6 +47,16 @@ enum Kind {
     Hes,
     Sa72008,
     Sa0037,
+    Sa72007,
+    /// One bit of the address chooses the patterns of both halves, and the one name table.
+    MiHunChe,
+    /// Here and on the next, the address is what is latched.
+    SuperGun,
+    Gs2015,
+    Shlz,
+    /// Two ranges of 64 addresses, one for each of its banks. It is as on the base, and not
+    /// documented.
+    Decathlon,
 }
 
 /// One of these boards. It has nothing of its own to save: all that it changes is the banks.
@@ -56,12 +68,15 @@ impl Latch {
     pub fn of(mapper: u16, submapper: u8) -> Option<Self> {
         Some(Self(match (mapper, submapper) {
             (11, _) => Kind::ColorDreams,
+            (27, _) => Kind::MiHunChe,
             (34, _) => Kind::Nina1,
             (38, _) => Kind::BitCorp,
             (79, _) => Kind::Nina3,
+            (81, _) => Kind::SuperGun,
             (113, _) => Kind::Hes,
             (133, _) => Kind::Sa72008,
             (144, _) => Kind::Agci,
+            (145, _) => Kind::Sa72007,
             (148, _) => Kind::Sa0037,
             (70, _) => Kind::Ic161,
             (72, _) => Kind::Jf17,
@@ -79,6 +94,9 @@ impl Latch {
             (152, _) => Kind::Ic161OneScreen,
             (180, _) => Kind::UnromM5,
             (184, _) => Kind::Sunsoft1,
+            (216, _) => Kind::Gs2015,
+            (240, _) => Kind::Shlz,
+            (244, _) => Kind::Decathlon,
             // Nothing but the submapper says which value it is.
             (185, 4..=7) => Kind::Protected(submapper - 4),
             _ => return None,
@@ -92,7 +110,8 @@ impl Latch {
             Kind::Jf11 | Kind::Ic139 | Kind::Sunsoft1 => address >= 0x6000,
             Kind::Nina1 => address >= 0x7ffd,
             Kind::BitCorp => address >= 0x7000,
-            Kind::Nina3 | Kind::Hes | Kind::Sa72008 => address & 0xe100 == 0x4100,
+            Kind::Shlz => address < 0x6000,
+            Kind::Nina3 | Kind::Hes | Kind::Sa72008 | Kind::Sa72007 => address & 0xe100 == 0x4100,
             _ => false,
         }
     }
@@ -112,11 +131,14 @@ impl Mapper for Latch {
             Kind::Nina1 | Kind::Nina3 | Kind::Sa72008 | Kind::Sa0037 => {
                 memory.map_program(0, 4, 0);
             }
+            Kind::Gs2015 | Kind::Decathlon => memory.map_program(0, 4, 0),
             Kind::Hes => {
                 memory.map_program(0, 4, 0);
                 memory.name_banks = HORIZONTAL;
             }
-            Kind::Ic161OneScreen | Kind::Sunsoft2b | Kind::Jf16 => memory.name_banks = [0; 4],
+            Kind::Ic161OneScreen | Kind::Sunsoft2b | Kind::Jf16 | Kind::MiHunChe => {
+                memory.name_banks = [0; 4];
+            }
             Kind::HolyDiver => memory.name_banks = HORIZONTAL,
             Kind::Kaiketsu => {
                 memory.map_program(0, 2, usize::MAX);
@@ -140,6 +162,8 @@ impl Mapper for Latch {
             _ if self.is_only_low() => None,
             Kind::Kaiketsu => (address < 0xc000).then_some(1),
             Kind::Ic161OneScreen | Kind::Sunsoft2b | Kind::Jf16 | Kind::HolyDiver => Some(1),
+            Kind::MiHunChe => Some(1),
+            Kind::Decathlon => (0x80a5..0x80e5).contains(&address).then_some(0),
             _ => Some(0),
         }
     }
@@ -155,7 +179,26 @@ impl Mapper for Latch {
             _ => memory.conflict(address, data),
         };
         let bank = usize::from(data);
+        let at = usize::from(address);
         match self.0 {
+            Kind::MiHunChe => {
+                memory.map_patterns(0, 4, at & 1);
+                memory.map_patterns(4, 4, at & 1);
+                memory.name_banks = [(address & 1) as u8; 4];
+            }
+            Kind::SuperGun => {
+                memory.map_program(0, 2, at >> 2 & 3);
+                memory.map_patterns(0, 8, at & 3);
+            }
+            Kind::Gs2015 => {
+                memory.map_program(0, 4, at);
+                memory.map_patterns(0, 8, at >> 1);
+            }
+            Kind::Decathlon => match at {
+                0x8065..0x80a5 => memory.map_program(0, 4, (at - 0x8065) & 3),
+                0x80a5..0x80e5 => memory.map_patterns(0, 8, (at - 0x80a5) & 7),
+                _ => {}
+            },
             Kind::Ic161 | Kind::Ic161OneScreen => {
                 memory.map_patterns(0, 8, bank);
                 memory.map_program(0, 2, bank >> 4);
@@ -257,6 +300,11 @@ impl Mapper for Latch {
                 memory.map_patterns(0, 8, bank >> 3 & 8 | bank & 7);
                 memory.name_banks = if data & 0x80 != 0 { VERTICAL } else { HORIZONTAL };
             }
+            Kind::Sa72007 => memory.map_patterns(0, 8, bank >> 7),
+            Kind::Shlz => {
+                memory.map_program(0, 4, bank >> 4);
+                memory.map_patterns(0, 8, bank & 0xf);
+            }
             Kind::Sa72008 => {
                 memory.map_program(0, 4, bank >> 2 & 1);
                 memory.map_patterns(0, 8, bank & 3);
@@ -315,6 +363,16 @@ mod tests {
             (148, 0, 0xffff, 0x1a, [4, 5, 6, 7], [16, 23], v),
             (180, 0, 0xffff, 0x03, [0, 1, 6, 7], [0, 7], v),
             (184, 0, 0x6000, 0x21, [0, 1, 14, 15], [4, 11], v),
+            (27, 0, 0x8001, 0x00, [0, 1, 14, 15], [4, 7], [1; 4]),
+            (27, 0, 0xfffe, 0xff, [0, 1, 14, 15], [0, 3], [0; 4]),
+            (81, 0, 0xfffe, 0x00, [6, 7, 14, 15], [16, 23], v),
+            (145, 0, 0x5f00, 0x80, [0, 1, 14, 15], [8, 15], v),
+            (216, 0, 0x8007, 0x00, [12, 13, 14, 15], [24, 31], v),
+            (240, 0, 0x4020, 0x25, [8, 9, 10, 11], [40, 47], v),
+            (240, 0, 0x6000, 0x25, [0, 1, 14, 15], [0, 7], v),
+            (244, 0, 0x8068, 0x00, [12, 13, 14, 15], [0, 7], v),
+            (244, 0, 0x80ab, 0x00, [0, 1, 2, 3], [48, 55], v),
+            (244, 0, 0x80e5, 0xff, [0, 1, 2, 3], [0, 7], v),
         ] {
             let mut c = cartridge(16, 64);
             // Nothing on the bus is lost here. The test below is for that.

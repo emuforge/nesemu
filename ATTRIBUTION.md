@@ -47,7 +47,15 @@ its problems here, and not to them.
     (without its sound), `NstBoardTaitoX1017`, `NstBoardTengen`,
     `NstBoardTengenRambo1`, `NstBoardCamerica`, `NstBoardAgci`,
     `NstBoardAveNina`, `NstBoardHes`, `NstBoardSachenSa0037`, `NstBoardSachenSa72008`,
-    `NstBoardCaltron`, `NstBoardRumbleStation`, `NstBoardAe` and `NstBoardAveD1012` in
+    `NstBoardCaltron`, `NstBoardRumbleStation`, `NstBoardAe`, `NstBoardAveD1012`,
+    `NstBoardSachenS8259`, `NstBoardSachen74x374`, `NstBoardSachenTca01`,
+    `NstBoardSachenTcu`, `NstBoardSachenSa72007`, `NstBoardTxc`,
+    `NstBoardTxcPoliceman`, `NstBoardTxcMxmdhtwo`, `NstBoardNtdec`,
+    `NstBoardUnlCc21`, `NstBoardOpenCorp`, `NstBoardMagicKidGoogoo`,
+    `NstBoardDreamtech`, `NstBoardNanjing`, `NstBoardWaixingFfv`,
+    `NstBoardWaixingSgzlz`, `NstBoardWaixingZs`, `NstBoardHenggedianzi`,
+    `NstBoardBmc1200in1`, `NstBoardBmcSuperHiK300in1`, `NstBoardRcm`,
+    `NstBoardCneShlz`, `NstBoardCneDecathlon` and `NstBoardCnePsb` in
     `source/core/board`, and
     `source/core/NstTimer.hpp`;
   - the colours (`crates/nesemu-core/src/palette.rs`), from

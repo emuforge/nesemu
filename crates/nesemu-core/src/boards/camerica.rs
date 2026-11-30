@@ -1,4 +1,4 @@
-//! Codemasters' boards, which Camerica sold: mappers 71 and 232. Nothing but the program's banks
+//! Codemasters' boards, which Camerica sold: mappers 71, 104 and 232. Nothing but the program's banks
 //! and, on one of them, the name table can change.
 //!
 //! Ported from Nestopia's `NstBoardCamerica` (`ATTRIBUTION.md`). Where they differ, they are as on
@@ -8,6 +8,7 @@
 use super::{Mapper, Memory};
 use crate::board::Cartridge;
 use crate::cpu::{Clock, Wires};
+use forge_state::{StateIo, Stateful};
 
 /// The boards.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,6 +86,51 @@ impl Mapper for Camerica {
     }
 }
 
+/// *Golden Five*'s board, mapper 104: five of Codemasters' games, and a menu in the first. Its
+/// register for the game can lock itself. See <https://www.nesdev.org/wiki/PEGASUS_5_IN_1>.
+#[derive(Clone, Copy, Debug)]
+pub struct GoldenFive {
+    game: u8,
+    bank: u8,
+    locked: bool,
+}
+
+impl GoldenFive {
+    /// The board when it is turned on. The reset button does not change it.
+    pub const NEW: Self = Self { game: 0, bank: 0, locked: false };
+
+    fn update(self, memory: &mut Memory) {
+        let game = usize::from(self.game) << 4;
+        memory.map_program(0, 2, game | usize::from(self.bank));
+        memory.map_program(2, 2, game | 0xf);
+    }
+}
+
+impl Mapper for GoldenFive {
+    fn power_on(&mut self, memory: &mut Memory) {
+        self.update(memory);
+    }
+    fn before_write(&self, _now: Clock, _address: u16, _data: u8) -> Option<Clock> {
+        None
+    }
+    fn write(&mut self, memory: &mut Memory, _wires: &mut Wires, address: u16, data: u8) {
+        if address >= 0xc000 {
+            self.bank = data & 0xf;
+        } else if !self.locked {
+            (self.game, self.locked) = (data & 7, data & 8 != 0);
+        }
+        self.update(memory);
+    }
+    fn state(&mut self, io: &mut StateIo) {
+        Stateful::state(self, io);
+        if self.game > 7 || self.bank > 0xf {
+            io.fail("Golden Five has a bank that it does not have");
+        }
+    }
+}
+
+forge_state::state_fields!(GoldenFive { game, bank, locked });
+
 #[cfg(test)]
 mod tests {
     use super::super::tests::{cartridge, programs, wires};
@@ -145,5 +191,23 @@ mod tests {
             board.write(&mut wires(), 0x8000, 0x18);
             assert_eq!(programs(&mut board), [26, 27, 30, 31]);
         }
+    }
+
+    #[test]
+    fn golden_fives_register_for_the_game_can_lock_itself_until_the_console_is_turned_off() {
+        let mut board = Banked::new(&cartridge(160, 0), GoldenFive::NEW).unwrap();
+        assert_eq!(programs(&mut board), [0, 1, 30, 31]);
+        for (address, data, program) in [
+            (0xbfff, 0xf1, [32, 33, 62, 63]),
+            (0xc000, 0xf2, [36, 37, 62, 63]),
+            (0x8000, 0x0c, [132, 133, 158, 159]),
+            (0x8000, 0x01, [132, 133, 158, 159]),
+            (0xffff, 0x03, [134, 135, 158, 159]),
+        ] {
+            board.write(&mut wires(), address, data);
+            assert_eq!(programs(&mut board), program, "{address:x}, {data:x}");
+        }
+        board.reset();
+        assert_eq!(programs(&mut board), [134, 135, 158, 159]);
     }
 }

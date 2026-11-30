@@ -12,13 +12,16 @@ use crate::{
     boards::any::Any,
     boards::bandai::{Fcg, Karaoke, OekaKids},
     boards::banks::{G101, Namco340, Sunsoft4, Tc0190, Vrc1, Vrc7, X1005, X1017},
-    boards::camerica::Camerica,
+    boards::camerica::{Camerica, GoldenFive},
     boards::counters::{Fme7, H3001, Ss88006, Sunsoft3},
     boards::konami::{Vrc3, Vrc24},
+    boards::korea::{Daou, Googoo, Igo},
     boards::latches::Latch,
     boards::mmc5::Mmc5,
-    boards::multicarts::{Action52, D1012, Multicart},
+    boards::multicarts::{Action52, D1012, Multicart, SuperHik},
     boards::n163::N163,
+    boards::ntdec::{Asder, Tc112},
+    boards::sachen::{Checked, Sachen, Tca01},
     boards::shared::Shared,
     boards::tengen::Rambo1,
     boards::vrc5::Vrc5,
@@ -1252,6 +1255,8 @@ pub fn load_in(
             let chip = Vrc24::<true>::of(c.mapper, submapper);
             rare(&c, chip.ok_or(LoadError::Mapper(c.mapper))?, made)?
         }
+        // Larger games have another board, which the number was once for.
+        (27, _) if c.program.len() > 0x8000 => return Err(LoadError::Mapper(27)),
         (32, 1) => rare(&c, G101::ONE_SCREEN, made)?,
         (32, _) => rare(&c, G101::NEW, made)?,
         (33, _) => rare(&c, Tc0190::<false>::NEW, made)?,
@@ -1285,13 +1290,29 @@ pub fn load_in(
             let c = Cartridge { pattern_ram: 0x8000, ..c };
             on(Banked::new(&c, OekaKids::NEW)?, made)
         }
+        (104, _) => rare(&c, GoldenFive::NEW, made)?,
+        (112, _) => rare(&c, Asder::NEW, made)?,
         (118, _) => on(Banked::new(&c, Mmc3::TXSROM)?, made),
         (119, _) => on(Banked::new(&c, Mmc3::TQROM)?, made),
+        (36 | 132 | 136 | 147 | 172 | 173, _) => {
+            let board = Checked::of(c.mapper).ok_or(LoadError::Mapper(c.mapper))?;
+            rare(&c, board, made)?
+        }
+        (137..=139 | 141 | 150, _) => {
+            let board = Sachen::of(c.mapper).ok_or(LoadError::Mapper(c.mapper))?;
+            rare(&c, board, made)?
+        }
+        (143, _) => rare(&c, Tca01, made)?,
         (155, _) => on(Banked::new(&c, Mmc1::MMC1A)?, made),
+        (156, _) => rare(&c, Daou::NEW, made)?,
         (158, _) => on(Banked::new(&c, Rambo1::M158)?, made),
         (188, _) => rare(&c, Karaoke, made)?,
+        (190, _) => rare(&c, Googoo, made)?,
+        (193, _) => rare(&c, Tc112, made)?,
+        (212, _) => rare(&c, SuperHik, made)?,
         (228, _) => rare(&c, Action52, made)?,
         (234, _) => on(Banked::new(&c, D1012::NEW)?, made),
+        (521, _) => rare(&c, Igo, made)?,
         (547, _) => on(Vrc5::new(&c)?, made),
         (552, _) => rare(&c, X1017::M552, made)?,
         (16 | 153 | 157 | 159, submapper) => {
@@ -1447,10 +1468,10 @@ mod tests {
         ];
         let file = |mapper: u16| {
             let (banks, patterns) = match mapper {
-                0 => (2, 1),
+                0 | 27 => (2, 1),
                 13 => (2, 0),
                 547 => (40, 16),
-                96 | 153 | 157 | 188 => (8, 0),
+                96 | 153 | 157 | 188 | 521 => (8, 0),
                 _ => (8, (mapper % 2) as u8 * 4),
             };
             let mut file = vec![
@@ -1488,7 +1509,8 @@ mod tests {
             70, 72, 75, 76, 77, 78, 80, 86, 87, 88, 89, 92, 93, 94, 95, 97, 140, 152, 154, 180,
             184, 185, 207, 21, 22, 23, 25, 65, 67, 68, 73, 210, 16, 24, 26, 82, 85, 96, 153, 155,
             157, 159, 188, 552, 547, 64, 158, 71, 232, 11, 38, 79, 113, 133, 144, 148, 41, 46, 228,
-            234,
+            234, 27, 36, 81, 104, 112, 132, 136, 137, 138, 139, 141, 143, 145, 147, 150, 156, 172,
+            173, 190, 193, 212, 216, 240, 244, 521,
         ]
         .map(|mapper| (mapper, file(mapper)))
         .into()
@@ -1857,7 +1879,7 @@ mod tests {
         assert_eq!(shapes, RECORDED);
     }
 
-    const RECORDED: [(u16, u64); 84] = [
+    const RECORDED: [(u16, u64); 109] = [
         (0, 11869675149136531215),
         (1, 8488235150602102843),
         (2, 17063003863119921987),
@@ -1941,6 +1963,31 @@ mod tests {
         (46, 9166551270243866011),
         (228, 17063003863119921987),
         (234, 9166551270243866011),
+        (27, 5490403243654688323),
+        (36, 3942705910406734804),
+        (81, 5490403243654688323),
+        (104, 14912382044450961868),
+        (112, 7063508807168565572),
+        (132, 3942705910406734804),
+        (136, 3942705910406734804),
+        (137, 5643475070600856644),
+        (138, 7063508807168565572),
+        (139, 5643475070600856644),
+        (141, 5643475070600856644),
+        (143, 5490403243654688323),
+        (145, 5490403243654688323),
+        (147, 12349079413267736276),
+        (150, 7063508807168565572),
+        (156, 2275677044720448611),
+        (172, 3942705910406734804),
+        (173, 12349079413267736276),
+        (190, 17063003863119921987),
+        (193, 5490403243654688323),
+        (212, 17063003863119921987),
+        (216, 17063003863119921987),
+        (240, 17063003863119921987),
+        (244, 17063003863119921987),
+        (521, 17063003863119921987),
         (4, 4549470614421176727),
     ];
 }
