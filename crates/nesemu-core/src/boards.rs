@@ -14,14 +14,17 @@ use forge_state::{StateIo, Stateful};
 pub mod any;
 pub mod bandai;
 pub mod banks;
+pub mod camerica;
 pub mod counters;
 pub mod konami;
 pub mod latches;
 pub mod mmc5;
 pub mod mmc5_sound;
+pub mod multicarts;
 pub mod n163;
 pub mod shared;
 pub mod sunsoft5b;
+pub mod tengen;
 pub mod vrc5;
 pub mod vrc6;
 
@@ -41,8 +44,8 @@ pub struct Memory {
     pattern_banks: [usize; 8],
     /// Where the patterns that can be written start. Those before are the cartridge's.
     pattern_ram: usize,
-    /// Whether a header says that the program answers writes too: submapper 2 of mappers 2, 3
-    /// and 7.
+    /// Whether a header says that the program answers writes too: submapper 2 of mappers 2, 3,
+    /// 7 and 11.
     conflicts: bool,
     names: Box<[u8; 0x1000]>,
     name_banks: Names,
@@ -78,7 +81,7 @@ impl Memory {
             program: pad(&cartridge.program),
             program_banks: [0; 4],
             pattern_ram: if ram { 0 } else { patterns.len() },
-            conflicts: matches!(cartridge.mapper, 2 | 3 | 7) && cartridge.submapper == 2,
+            conflicts: matches!(cartridge.mapper, 2 | 3 | 7 | 11) && cartridge.submapper == 2,
             patterns,
             pattern_banks: [0; 8],
             names: Box::new([NAMES_AT_POWER_ON; 0x1000]),
@@ -238,7 +241,7 @@ pub trait Mapper: Clone + Send + 'static {
     /// Whether the board counts the processor's cycles.
     const COUNTS: bool = false;
     /// Whether the board has any of what is asked at each read, and so needs code of its own:
-    /// `program_read`, `name_in_patterns` and `pattern_read`.
+    /// `program_read`, `program_was_read`, `before_read`, `name_in_patterns` and `pattern_read`.
     const READS: bool = false;
     /// Sets the banks that are seen when the console is turned on.
     fn power_on(&mut self, _memory: &mut Memory) {}
@@ -261,6 +264,14 @@ pub trait Mapper: Clone + Send + 'static {
     /// The processor is about to read this address of the program.
     #[inline(always)]
     fn program_read(&mut self, _memory: &mut Memory, _address: u16) {}
+    /// This was read there.
+    #[inline(always)]
+    fn program_was_read(&mut self, _memory: &mut Memory, _address: u16, _data: u8) {}
+    /// See [`Board::before_read`].
+    #[inline(always)]
+    fn before_read(&self, _address: u16) -> Option<Clock> {
+        None
+    }
     /// Where in the patterns this address of a name table is, if it is there.
     #[inline(always)]
     fn name_in_patterns(&self, _memory: &Memory, _address: u16) -> Option<usize> {
@@ -291,7 +302,7 @@ pub trait Mapper: Clone + Send + 'static {
     /// See [`Board::end_frame`].
     fn end_frame(&mut self, _frame: Clock) {}
     /// See [`Board::reset`]. Time has started again.
-    fn reset(&mut self) {}
+    fn reset(&mut self, _memory: &mut Memory) {}
     /// Saves or loads the mapper's own registers.
     fn state(&mut self, _io: &mut StateIo) {}
     /// See [`Board::state_version`].
@@ -331,7 +342,13 @@ impl<M: Mapper> Board for Banked<M> {
     fn program(&mut self, address: u16) -> u8 {
         self.mapper.program_read(&mut self.memory, address);
         let bank = self.memory.program_banks[usize::from(address >> 13 & 3)];
-        self.memory.program[bank + usize::from(address & 0x1fff)]
+        let data = self.memory.program[bank + usize::from(address & 0x1fff)];
+        self.mapper.program_was_read(&mut self.memory, address, data);
+        data
+    }
+    #[inline(always)]
+    fn before_read(&self, address: u16) -> Option<Clock> {
+        self.mapper.before_read(address)
     }
     #[inline(always)]
     fn program_ahead(&self, address: u16) -> Option<&[u8; 4]> {
@@ -428,7 +445,7 @@ impl<M: Mapper> Board for Banked<M> {
     }
     fn reset(&mut self) {
         self.mapper.end_frame(Clock::MAX);
-        self.mapper.reset();
+        self.mapper.reset(&mut self.memory);
     }
     fn state(&mut self, io: &mut StateIo) {
         self.memory.state(io);
@@ -1092,7 +1109,7 @@ impl Mapper for Mmc3 {
     fn end_frame(&mut self, frame: Clock) {
         self.lines.end_frame(frame);
     }
-    fn reset(&mut self) {
+    fn reset(&mut self, _: &mut Memory) {
         self.lines.reset();
         if self.kind == Kind::Mmc6 {
             self.extra = 0;
@@ -1120,6 +1137,7 @@ mod tests {
         Cartridge {
             mapper: 0,
             submapper: 0,
+            is_nes2: true,
             side_by_side: true,
             four_screens: false,
             program: full(program, 0x2000),

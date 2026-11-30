@@ -25,7 +25,9 @@ UNIF and disk files, cannot be opened.
   Those two sizes are used with NES 2.0 as well.
 - Some boards have more than one version, and the file does not say which. VRC4
   listens to the address lines of all its versions, and mapper 16 to both chips'
-  registers. Mapper 23 is VRC2. **Mapper 185 does not start without its submapper.**
+  registers. Mapper 23 is VRC2. Mapper 71 has *Fire Hawk*'s register where that game
+  writes it. Mapper 34 is NINA-001 when there are more than 8 KiB of patterns.
+  **Mapper 185 does not start without its submapper.**
 
 ## When the header is wrong
 

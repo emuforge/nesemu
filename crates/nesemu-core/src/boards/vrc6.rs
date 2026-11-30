@@ -194,7 +194,7 @@ impl Mapper for Vrc6 {
         self.irq.end_frame(frame);
         self.sound.player.end_frame(frame);
     }
-    fn reset(&mut self) {
+    fn reset(&mut self, _: &mut Memory) {
         self.sound = Sound::new(self.sound.player.region());
     }
     fn state(&mut self, io: &mut StateIo) {

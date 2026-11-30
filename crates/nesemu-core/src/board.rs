@@ -8,6 +8,10 @@ use crate::sound::Played;
 use forge_state::StateIo;
 use std::fmt;
 
+/// Where the part of the program starts whose reads can change what the PPU sees. Only Maxi 15's
+/// board has any.
+pub const READS_ACT: u16 = 0xff80;
+
 /// A cartridge's board. It is a type parameter of the console, so that each board gets code of
 /// its own with direct calls.
 pub trait Board: Clone + Send + 'static {
@@ -69,6 +73,12 @@ pub trait Board: Clone + Send + 'static {
     /// what it sees.
     #[inline(always)]
     fn before_write(&self, _now: Clock, _address: u16, _data: u8) -> Option<Clock> {
+        None
+    }
+    /// The same before the program is read. Only boards without [`Board::PLAIN`] are asked, and
+    /// only for addresses from [`READS_ACT`] on.
+    #[inline(always)]
+    fn before_read(&self, _address: u16) -> Option<Clock> {
         None
     }
     /// Writes to `$4020-$FFFF`.
@@ -181,6 +191,8 @@ pub struct Cartridge {
     pub mapper: u16,
     /// Which variant of that board, if the header says so.
     pub submapper: u8,
+    /// Whether the header is NES 2.0. An old one names no variant, so a submapper of 0 says nothing.
+    pub is_nes2: bool,
     /// Whether the two name tables are side by side, and not one above the other.
     pub side_by_side: bool,
     /// Whether the cartridge has memory for four name tables.
@@ -226,6 +238,7 @@ impl Cartridge {
             7 => "AxROM",
             9 => "MMC2",
             10 => "MMC4",
+            11 => "Color Dreams",
             13 => "CPROM",
             16 | 159 => "FCG or LZ93D50",
             18 => "SS88006",
@@ -237,16 +250,22 @@ impl Cartridge {
             24 | 26 => "VRC6",
             32 => "G-101",
             33 => "TC0190FMC",
-            34 => "BNROM",
+            34 if self.is_bnrom() => "BNROM",
+            34 => "NINA-001",
             37 => "ZZ",
+            38 => "74*161/138",
+            41 => "Caltron 6-in-1",
+            46 => "Rumble Station",
             47 => "QJ",
             48 => "TC0190FMC with PAL16R4",
+            64 | 158 => "RAMBO-1",
             65 => "H3001",
             66 => "GxROM",
             67 => "Sunsoft-3",
             68 => "Sunsoft-4",
             69 => "FME-7",
             70 => "74*161/161/32",
+            71 => "BF9093 or BF9097",
             72 => "JF-17",
             73 => "VRC3",
             75 => "VRC1",
@@ -254,8 +273,12 @@ impl Cartridge {
             77 => "LROG017",
             78 if self.submapper == 3 => "Holy Diver (Irem)",
             78 => "JF-16",
+            79 => "NINA-003 or NINA-006",
             80 => "X1-005",
             82 | 552 => "X1-017",
+            228 => "Action 52",
+            232 => "BF9096",
+            234 => "D-1012",
             547 => "QTa",
             85 => "VRC7",
             86 => "JF-13",
@@ -268,9 +291,13 @@ impl Cartridge {
             95 => "Namco 3425",
             96 => "Oeka Kids",
             97 => "Kaiketsu (Irem)",
+            113 => "HES",
             118 => "TxSROM",
             119 => "TQROM",
+            133 => "SA-72008",
             140 => "JF-11 or JF-14",
+            144 => "AGCI 50282",
+            148 => "SA-0037 or Tengen 800008",
             152 => "74*161/161/32 with one name table",
             154 => "Namco 3453",
             153 => "LZ93D50 with memory",
@@ -285,6 +312,16 @@ impl Cartridge {
             210 if self.submapper == 1 => "Namco 175",
             210 => "Namco 340",
             _ => "unknown",
+        }
+    }
+
+    /// Whether mapper 34 is BNROM and not NINA-001. If the header does not say it, only a NINA-001
+    /// has more than 8 KiB of patterns. See <https://www.nesdev.org/wiki/INES_Mapper_034>.
+    pub(crate) fn is_bnrom(&self) -> bool {
+        match self.submapper {
+            1 => false,
+            2 => true,
+            _ => self.patterns.len() <= 0x2000,
         }
     }
 
@@ -318,6 +355,7 @@ impl Cartridge {
         Ok(Self {
             mapper,
             submapper: if new { header[8] >> 4 } else { 0 },
+            is_nes2: new,
             side_by_side: header[6] & 1 != 0,
             four_screens: header[6] & 8 != 0,
             program: program.to_vec(),
@@ -387,6 +425,10 @@ impl<B: Board, const DENDY: bool> Board for Abroad<B, DENDY> {
     #[inline(always)]
     fn before_write(&self, now: Clock, address: u16, data: u8) -> Option<Clock> {
         self.0.before_write(now, address, data)
+    }
+    #[inline(always)]
+    fn before_read(&self, address: u16) -> Option<Clock> {
+        self.0.before_read(address)
     }
     #[inline(always)]
     fn write(&mut self, wires: &mut Wires, address: u16, data: u8) {

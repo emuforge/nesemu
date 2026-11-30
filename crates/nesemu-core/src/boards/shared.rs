@@ -24,7 +24,7 @@ trait Any: Send {
     fn count_cycles(&mut self, wires: &mut Wires);
     fn interrupts_from(&self, cycle: Clock) -> Clock;
     fn end_frame(&mut self, frame: Clock);
-    fn reset(&mut self);
+    fn reset(&mut self, memory: &mut Memory);
     fn state(&mut self, io: &mut StateIo);
     fn state_version(&self) -> u32;
     fn added_state(&mut self, io: &mut StateIo, version: u32, played: Played);
@@ -64,8 +64,8 @@ impl<M: Mapper> Any for M {
     fn end_frame(&mut self, frame: Clock) {
         Mapper::end_frame(self, frame);
     }
-    fn reset(&mut self) {
-        Mapper::reset(self);
+    fn reset(&mut self, memory: &mut Memory) {
+        Mapper::reset(self, memory);
     }
     fn state(&mut self, io: &mut StateIo) {
         Mapper::state(self, io);
@@ -138,8 +138,8 @@ impl<const COUNTS: bool> Mapper for Shared<COUNTS> {
     fn end_frame(&mut self, frame: Clock) {
         (*self.0).end_frame(frame);
     }
-    fn reset(&mut self) {
-        (*self.0).reset();
+    fn reset(&mut self, memory: &mut Memory) {
+        (*self.0).reset(memory);
     }
     fn state(&mut self, io: &mut StateIo) {
         (*self.0).state(io);

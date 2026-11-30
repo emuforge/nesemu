@@ -8,16 +8,19 @@ use forge_state::{StateIo, Stateful};
 
 use crate::{
     apu::Apu,
-    board::{Abroad, Board, Cartridge, LoadError, Nrom},
+    board::{Abroad, Board, Cartridge, LoadError, Nrom, READS_ACT},
     boards::any::Any,
     boards::bandai::{Fcg, Karaoke, OekaKids},
     boards::banks::{G101, Namco340, Sunsoft4, Tc0190, Vrc1, Vrc7, X1005, X1017},
+    boards::camerica::Camerica,
     boards::counters::{Fme7, H3001, Ss88006, Sunsoft3},
     boards::konami::{Vrc3, Vrc24},
     boards::latches::Latch,
     boards::mmc5::Mmc5,
+    boards::multicarts::{Action52, D1012, Multicart},
     boards::n163::N163,
     boards::shared::Shared,
+    boards::tengen::Rambo1,
     boards::vrc5::Vrc5,
     boards::vrc6::Vrc6,
     boards::{
@@ -81,7 +84,15 @@ impl<B: Board> Bus for Machine<B> {
     fn read(&mut self, wires: &mut Wires, address: u16) -> u8 {
         match address {
             0..0x2000 => wires.ram[usize::from(address & 0x7ff)],
-            0x8000.. => self.board.program(address),
+            0x8000.. => {
+                if !B::PLAIN
+                    && address >= READS_ACT
+                    && let Some(dots) = self.board.before_read(address)
+                {
+                    self.update(wires, dots * B::DOT);
+                }
+                self.board.program(address)
+            }
             _ => self.read_io(wires, address),
         }
     }
@@ -1006,6 +1017,7 @@ fn dendy<B: Board>(board: B, ram_fill: u8) -> Box<dyn Nes> {
     match (B::WATCHES, B::COUNTS, B::SEES_PPU) {
         (false, false, false) => on(Any::<false, false, false>::new(board), ram_fill),
         (true, false, false) => on(Any::<true, false, false>::new(board), ram_fill),
+        (true, true, false) => on(Any::<true, true, false>::new(board), ram_fill),
         (false, true, false) => on(Any::<false, true, false>::new(board), ram_fill),
         (false, true, true) => on(Any::<false, true, true>::new(board), ram_fill),
         needs => unreachable!("no board needs {needs:?}"),
@@ -1234,17 +1246,24 @@ pub fn load_in(
         (32, 1) => rare(&c, G101::ONE_SCREEN, made)?,
         (32, _) => rare(&c, G101::NEW, made)?,
         (33, _) => rare(&c, Tc0190::<false>::NEW, made)?,
-        // With patterns, it is another board.
-        (34, _) if c.patterns.is_empty() => rare(&c, Bnrom, made)?,
+        // If not, it is a NINA-001, which is one of the last boards here.
+        (34, _) if c.is_bnrom() => rare(&c, Bnrom, made)?,
         (37, _) => on(Banked::new(&c, Mmc3::ZZ)?, made),
+        (41, _) => rare(&c, Multicart::CALTRON, made)?,
+        (46, _) => rare(&c, Multicart::RUMBLE_STATION, made)?,
         (47, _) => on(Banked::new(&c, Mmc3::QJ)?, made),
         (48, _) => on(Banked::new(&c, Tc0190::<true>::NEW)?, made),
+        (64, _) => on(Banked::new(&c, Rambo1::NEW)?, made),
         (65, _) => rare(&c, H3001::NEW, made)?,
         (66, _) => rare(&c, Gxrom, made)?,
         (67, _) => rare(&c, Sunsoft3::NEW, made)?,
         (68, 1) => on(Banked::new(&c, Sunsoft4::<true>::NEW)?, made),
         (68, _) => on(Banked::new(&c, Sunsoft4::<false>::NEW)?, made),
         (69, _) => on(Banked::new(&c, Fme7::new(c.region))?, made),
+        (71 | 232, _) => {
+            let board = Camerica::of(&c).ok_or(LoadError::Mapper(c.mapper))?;
+            rare(&c, board, made)?
+        }
         (73, _) => rare(&c, Vrc3::NEW, made)?,
         (75, _) => rare(&c, Vrc1::NEW, made)?,
         (76, _) => rare(&c, Dxrom::N3446, made)?,
@@ -1260,7 +1279,10 @@ pub fn load_in(
         (118, _) => on(Banked::new(&c, Mmc3::TXSROM)?, made),
         (119, _) => on(Banked::new(&c, Mmc3::TQROM)?, made),
         (155, _) => on(Banked::new(&c, Mmc1::MMC1A)?, made),
+        (158, _) => on(Banked::new(&c, Rambo1::M158)?, made),
         (188, _) => rare(&c, Karaoke, made)?,
+        (228, _) => rare(&c, Action52, made)?,
+        (234, _) => on(Banked::new(&c, D1012::NEW)?, made),
         (547, _) => on(Vrc5::new(&c)?, made),
         (552, _) => rare(&c, X1017::M552, made)?,
         (16 | 153 | 157 | 159, submapper) => {
@@ -1411,7 +1433,8 @@ mod tests {
             0, 1, 2, 3, 4, 5, 7, 9, 13, 18, 19, 34, 47, 66, 69, 118, 119, 206, 10, 32, 33, 37, 48,
             70, 72, 75, 76, 77, 78, 80, 86, 87, 88, 89, 92, 93, 94, 95, 97, 140, 152, 154, 180,
             184, 185, 207, 21, 22, 23, 25, 65, 67, 68, 73, 210, 16, 24, 26, 82, 85, 96, 153, 155,
-            157, 159, 188, 552, 547,
+            157, 159, 188, 552, 547, 64, 158, 71, 232, 11, 38, 79, 113, 133, 144, 148, 41, 46, 228,
+            234,
         ]
         .map(|mapper| (mapper, file(mapper)))
         .into()
@@ -1780,7 +1803,7 @@ mod tests {
         assert_eq!(shapes, RECORDED);
     }
 
-    const RECORDED: [(u16, u64); 69] = [
+    const RECORDED: [(u16, u64); 84] = [
         (0, 11869675149136531215),
         (1, 8488235150602102843),
         (2, 17063003863119921987),
@@ -1849,6 +1872,21 @@ mod tests {
         (188, 17063003863119921987),
         (552, 3774493592713014127),
         (547, 8003617640832986907),
+        (64, 166684996009384358),
+        (158, 166684996009384358),
+        (71, 5490403243654688323),
+        (232, 17063003863119921987),
+        (11, 5490403243654688323),
+        (38, 17063003863119921987),
+        (79, 5490403243654688323),
+        (113, 5490403243654688323),
+        (133, 5490403243654688323),
+        (144, 17063003863119921987),
+        (148, 17063003863119921987),
+        (41, 15210327115061129371),
+        (46, 9166551270243866011),
+        (228, 17063003863119921987),
+        (234, 9166551270243866011),
         (4, 4549470614421176727),
     ];
 }

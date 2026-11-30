@@ -44,7 +44,11 @@ its problems here, and not to them.
     `NstBoardBandaiLz93d50`, `NstBoardBandaiLz93d50ex`, `NstBoardBandai24c0x`,
     `NstBoardBandaiDatach`, `NstBoardBandaiOekaKids`,
     `NstBoardBandaiKaraokeStudio`, `NstBoardKonamiVrc6`, `NstBoardKonamiVrc7`
-    (without its sound) and `NstBoardTaitoX1017` in `source/core/board`, and
+    (without its sound), `NstBoardTaitoX1017`, `NstBoardTengen`,
+    `NstBoardTengenRambo1`, `NstBoardCamerica`, `NstBoardAgci`,
+    `NstBoardAveNina`, `NstBoardHes`, `NstBoardSachenSa0037`, `NstBoardSachenSa72008`,
+    `NstBoardCaltron`, `NstBoardRumbleStation`, `NstBoardAe` and `NstBoardAveD1012` in
+    `source/core/board`, and
     `source/core/NstTimer.hpp`;
   - the colours (`crates/nesemu-core/src/palette.rs`), from
     `source/core/NstVideoRenderer.cpp`;

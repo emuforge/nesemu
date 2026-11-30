@@ -142,7 +142,7 @@ impl<const LINES: bool> Mapper for Tc0190<LINES> {
     fn end_frame(&mut self, frame: Clock) {
         self.lines.end_frame(frame);
     }
-    fn reset(&mut self) {
+    fn reset(&mut self, _: &mut Memory) {
         self.lines.reset();
     }
     fn state(&mut self, io: &mut StateIo) {

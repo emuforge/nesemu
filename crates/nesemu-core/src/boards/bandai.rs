@@ -437,7 +437,7 @@ impl Mapper for OekaKids {
         }
         self.on_names = on_names;
     }
-    fn reset(&mut self) {
+    fn reset(&mut self, _: &mut Memory) {
         // The PPU has nothing on its bus.
         self.on_names = false;
     }

@@ -7,7 +7,8 @@ number. Where nothing else is said, the whole board is there.
 differently.
 
 **Any other mapper does not start,** and the message names its number. The lab's
-[list of releases](../../apps/nesemu-lab/README.md) has none of those.
+[list of releases](../../apps/nesemu-lab/README.md) has none of those. Many
+unlicensed games from Asia have one of them.
 
 ## Words used here
 
@@ -18,7 +19,7 @@ differently.
 | counts cycles | it can interrupt after a number of the processor's cycles |
 | counts lines | it can interrupt after a number of lines, which it sees by the PPU's addresses |
 | bus conflict | the ROM answers a write too, so only bits that both have set arrive |
-| own name tables | it starts with name tables of its own, whatever the header says. MMC2, MMC3 and its relatives, Namco 163, H3001 and FME-7 do too: side by side, or four screens if the header says so. TxSROM takes its own from its banks of patterns |
+| own name tables | it starts with name tables of its own, whatever the header says. MMC2, MMC3 and its relatives, Namco 163, H3001 and FME-7 do too: side by side, or four screens if the header says so. TxSROM and mapper 158 take their own from their banks of patterns |
 
 ## Mappers 0 to 19
 
@@ -33,6 +34,7 @@ differently.
 | 7 | AxROM | one screen. Bus conflicts with submapper 2 |
 | 9 | MMC2 | some tiles change the banks when they are drawn |
 | 10 | MMC4 | as MMC2, with larger banks of program. Own name tables |
+| 11 | Color Dreams | with submapper 2, bus conflicts. [Without one, none](differences.md) |
 | 13 | CPROM | 16 KiB of patterns that can be written. Bus conflicts |
 | 16 | Bandai FCG-1 and FCG-2 (submapper 4), LZ93D50 (5) | counts cycles. LZ93D50 can have a 256-byte serial memory. Without a submapper, both chips' registers are there. Own name tables |
 | 18 | Jaleco SS88006 | counts cycles. Without speech |
@@ -49,27 +51,33 @@ differently.
 | 25 | Konami VRC4 | as for 21. Submapper 1 has 2 KiB of memory, 2 has none, and 3 has 8 KiB. 3 is a VRC2, which is made a VRC4 as on the base. Own name tables |
 | 32 | Irem G-101 | submapper 1 has one screen. Own name tables |
 | 33 | Taito TC0190FMC | own name tables |
-| 34 | BNROM | bus conflicts. **Games with patterns in a ROM have another board, which is not here** |
+| 34 | BNROM (submapper 2), AVE's NINA-001 (1) | BNROM has bus conflicts. A NINA-001 has its registers at the end of its memory, which is written too. Without a submapper, a game with more than 8 KiB of patterns is for a NINA-001 |
 | 37 | ZZ | MMC3 with a register that chooses one of its three games. Own name tables |
+| 38 | Bit Corp's board of *Crime Busters* | |
+| 41 | Caltron 6-in-1 | one register takes its address, and not what is written. The other is there only for the last four banks of program, and has bus conflicts. Own name tables |
+| 46 | Rumble Station | Color Dreams' board, with a register that chooses one of 15 games. Bus conflicts, as on the base: they are not documented |
 | 47 | QJ | MMC3 with two games |
 | 48 | Taito TC0190FMC with a PAL16R4 | counts lines as MMC3's revision A, with its interrupt two cycles later. Own name tables |
 
-## Mappers 65 to 97
+## Mappers 64 to 97
 
 | Mapper | Board | Notes |
 |---|---|---|
+| 64 | Tengen's RAMBO-1 (800032) | counts lines as MMC3 does, or each fourth cycle, and can change between them at any time. Its interrupt is two cycles after that, and [its reload differs from MMC3's](differences.md#rambo-1). A third bank of program, and the 2 KiB banks of patterns can be 1 KiB ones. Own name tables |
 | 65 | Irem H3001 | counts cycles |
 | 66 | GxROM | bus conflicts |
 | 67 | Sunsoft-3 | counts cycles. Own name tables |
 | 68 | Sunsoft-4 | name tables can be in its patterns. Submapper 1 has a slot for a smaller cartridge, whose program is there for 1,784 reads after it was asked for. Own name tables |
 | 69 | Sunsoft FME-7 and 5B | counts cycles. 5B is FME-7 with sound, and no header says which one a game has |
 | 70 | made of common chips | bus conflicts. 152 is the same with one screen |
+| 71 | Codemasters BF9093, or *Fire Hawk*'s BF9097 (submapper 1) | BF9097 has one screen, which a bit chooses. An old header does not say which one it is, so [a write to `$9000-$9FFF` is for BF9097's register](differences.md), and the header's name tables are there until then |
 | 72 | Jaleco JF-17, JF-26 and JF-28 | bus conflicts. Without speech |
 | 73 | Konami VRC3 | counts cycles |
 | 75 | Konami VRC1 | also Jaleco's JF-22. Own name tables |
 | 76 | Namco 3446 | |
 | 77 | Irem LROG017 | 2 KiB of patterns from a ROM, and memory for the others. Four screens. Bus conflicts |
 | 78 | Jaleco JF-16, or Irem's board of *Holy Diver* (submapper 3) | bus conflicts. They choose their name tables in different ways. Own name tables |
+| 79 | AVE's NINA-003, NINA-006 and MB-91 | Sachen's games have it too |
 | 80 | Taito X1-005 | 128 bytes of its own memory, behind a key. Own name tables |
 | 82 | Taito X1-017 | as 552, with the bits of a program bank in another order. No retail game in the list has it |
 | 85 | Konami VRC7 | VRC4's counter. **Without [its sound](apu.md#why-vrc7-is-silent).** Own name tables |
@@ -84,18 +92,23 @@ differently.
 | 96 | Bandai's Oeka Kids | which part of a name table is read chooses the patterns. Bus conflicts. Without the tablet. Own name tables |
 | 97 | Irem's board of *Kaiketsu Yanchamaru* | the first bank is the fixed one. Bus conflicts. Own name tables |
 
-## Mappers 118 to 210
+## Mappers 113 to 234
 
 | Mapper | Board | Notes |
 |---|---|---|
+| 113 | HES | cartridges with several games. It starts with the name tables one above the other |
 | 118 | TxSROM | MMC3, where a bit of the pattern banks chooses name tables |
 | 119 | TQROM | MMC3 with 8 KiB of memory for patterns beside the ROM |
+| 133 | Sachen SA-72008 | only the one with 72 pins. Games for the other write to this one's register too |
 | 140 | Jaleco JF-11, JF-12 and JF-14 | |
+| 144 | AGCI 50282 | 11 with bus conflicts, where the lowest bit is always the program's |
+| 148 | Sachen SA-0037, and Tengen's 800008, which its *Tetris* has | 79's bits, at `$8000`. Bus conflicts |
 | 152 | made of common chips | 70 with one screen, which a bit chooses. Own name tables |
 | 153 | Bandai LZ93D50 with memory | *Famicom Jump II*: 512 KiB of program, and 8 KiB of memory that starts as `$FF` and that a register turns on. Counts cycles. Own name tables |
 | 154 | Namco 3453 | one screen, which a bit chooses. Own name tables |
 | 155 | MMC1A | always has its memory. A bit can take the fixed bank from the other half |
 | 157 | Bandai Datach | a serial memory of its own, and another on a cartridge that lists one. Counts cycles. **There is no barcode reader.** Its own memory is saved with each game, and games do not share it. Own name tables |
+| 158 | Tengen's RAMBO-1 (800037) | 64, where the highest bit of each of the pattern banks that are seen first chooses a name table. *Alien Syndrome* |
 | 159 | Bandai LZ93D50 | counts cycles, with a 128-byte serial memory when the header lists it. Own name tables |
 | 180 | UNROM M5 | the second bank changes, not the first. No bus conflicts |
 | 184 | Sunsoft-1 | |
@@ -104,6 +117,9 @@ differently.
 | 206 | DxROM (Namco 108) | MMC3's banks, without its counter |
 | 207 | Taito X1-005 | 80, where each half of the screen has its own name table. Own name tables |
 | 210 | Namco 340, or Namco 175 (submapper 1) | a 175 has 2 KiB of memory that can be turned off, and its own name tables. A 340 chooses its own |
+| 228 | *Action 52* and *Cheetahmen II* | the address has nearly all of its bits. Own name tables |
+| 232 | Codemasters BF9096 | games of four in one. Two bits choose which 64 KiB they have. Submapper 1 has those bits the other way around |
+| 234 | D-1012 of the *Maxi 15* cartridges | **what the program reads at a register is what the register gets.** A bit chooses ROMs 3 and 4. The one that turns them off is not here. Own name tables |
 
 ## 547
 

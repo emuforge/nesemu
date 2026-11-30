@@ -14,6 +14,7 @@ trait Object: Send {
     fn program(&mut self, address: u16) -> u8;
     fn read(&mut self, wires: &mut Wires, address: u16) -> Option<u8>;
     fn before_write(&self, now: Clock, address: u16, data: u8) -> Option<Clock>;
+    fn before_read(&self, address: u16) -> Option<Clock>;
     fn write(&mut self, wires: &mut Wires, address: u16, data: u8);
     fn pattern(&mut self, address: u16) -> u8;
     fn write_pattern(&mut self, address: u16, data: u8);
@@ -48,6 +49,9 @@ impl<B: Board> Object for B {
     }
     fn before_write(&self, now: Clock, address: u16, data: u8) -> Option<Clock> {
         Board::before_write(self, now, address, data)
+    }
+    fn before_read(&self, address: u16) -> Option<Clock> {
+        Board::before_read(self, address)
     }
     fn write(&mut self, wires: &mut Wires, address: u16, data: u8) {
         Board::write(self, wires, address, data);
@@ -151,6 +155,9 @@ impl<const WATCHES: bool, const COUNTS: bool, const SEES_PPU: bool> Board
     }
     fn before_write(&self, now: Clock, address: u16, data: u8) -> Option<Clock> {
         (*self.0).before_write(now, address, data)
+    }
+    fn before_read(&self, address: u16) -> Option<Clock> {
+        (*self.0).before_read(address)
     }
     fn write(&mut self, wires: &mut Wires, address: u16, data: u8) {
         (*self.0).write(wires, address, data);

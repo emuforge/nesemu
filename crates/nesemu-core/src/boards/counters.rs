@@ -201,7 +201,7 @@ impl Mapper for Fme7 {
         self.cycles.end_frame(frame);
         self.sound.end_frame(frame);
     }
-    fn reset(&mut self) {
+    fn reset(&mut self, _: &mut Memory) {
         self.sound.restart(Played::default());
     }
     fn state_version(&self) -> u32 {

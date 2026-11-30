@@ -1,11 +1,13 @@
-//! Boards with one register, which is nothing but a few latched bits: mappers 70, 72, 77, 78, 86,
-//! 87, 89, 92, 93, 94, 97, 140, 152, 180, 184 and 185. They are one type, so that this rarely
-//! used code is there only once for each kind of console.
+//! Boards that only latch a few bits, nearly all of them in one register: mappers 11, 38, 70, 72,
+//! 77, 78, 79, 86, 87, 89, 92, 93, 94, 97, 113, 133, 140, 144, 148, 152, 180, 184 and 185, and
+//! 34's NINA-001. They are one type, so that this rarely used code is there only once for each
+//! kind of console.
 //!
 //! Ported from Nestopia's `NstBoardDiscrete`, `NstBoardJalecoJf11`, `NstBoardJalecoJf13`,
 //! `NstBoardJalecoJf16`, `NstBoardJalecoJf17`, `NstBoardJalecoJf19`, `NstBoardIremHolyDiver`,
 //! `NstBoardIremKaiketsu`, `NstBoardIremLrog017`, `NstBoardSunsoft1`, `NstBoardSunsoft2`,
-//! `NstBoardNihon`, `NstBoardUxRom` and `NstBoardCxRom` (`ATTRIBUTION.md`).
+//! `NstBoardNihon`, `NstBoardUxRom`, `NstBoardCxRom`, `NstBoardAgci`, `NstBoardAveNina`,
+//! `NstBoardHes`, `NstBoardSachenSa0037` and `NstBoardSachenSa72008` (`ATTRIBUTION.md`).
 
 use super::{HORIZONTAL, Mapper, Memory, VERTICAL};
 use crate::cpu::{Clock, Wires};
@@ -31,6 +33,18 @@ enum Kind {
     Sunsoft1,
     /// CNROM whose patterns are there only while the two lowest bits have this value.
     Protected(u8),
+    /// Color Dreams' board. Its program answers a write too only when the header says so: see
+    /// [`Memory::written`]. What an unknown one does is not known, and a prototype needs that it
+    /// does not. See <https://www.nesdev.org/wiki/Color_Dreams>.
+    ColorDreams,
+    /// The same, where the program's lowest bit always wins.
+    Agci,
+    BitCorp,
+    Nina1,
+    Nina3,
+    Hes,
+    Sa72008,
+    Sa0037,
 }
 
 /// One of these boards. It has nothing of its own to save: all that it changes is the banks.
@@ -41,6 +55,14 @@ impl Latch {
     /// The board of this mapper, if it is one of these.
     pub fn of(mapper: u16, submapper: u8) -> Option<Self> {
         Some(Self(match (mapper, submapper) {
+            (11, _) => Kind::ColorDreams,
+            (34, _) => Kind::Nina1,
+            (38, _) => Kind::BitCorp,
+            (79, _) => Kind::Nina3,
+            (113, _) => Kind::Hes,
+            (133, _) => Kind::Sa72008,
+            (144, _) => Kind::Agci,
+            (148, _) => Kind::Sa0037,
             (70, _) => Kind::Ic161,
             (72, _) => Kind::Jf17,
             (77, _) => Kind::Lrog017,
@@ -68,15 +90,32 @@ impl Latch {
         match self.0 {
             Kind::Jf13 => address == 0x6000,
             Kind::Jf11 | Kind::Ic139 | Kind::Sunsoft1 => address >= 0x6000,
+            Kind::Nina1 => address >= 0x7ffd,
+            Kind::BitCorp => address >= 0x7000,
+            Kind::Nina3 | Kind::Hes | Kind::Sa72008 => address & 0xe100 == 0x4100,
             _ => false,
         }
+    }
+
+    /// Whether the board has nothing from `$8000` on.
+    fn is_only_low(self) -> bool {
+        self.is_low(0x7fff) || self.is_low(0x6000) || self.is_low(0x4100)
     }
 }
 
 impl Mapper for Latch {
     fn power_on(&mut self, memory: &mut Memory) {
         match self.0 {
-            Kind::Jf11 | Kind::Jf13 => memory.map_program(0, 4, 0),
+            Kind::Jf11 | Kind::Jf13 | Kind::ColorDreams | Kind::Agci | Kind::BitCorp => {
+                memory.map_program(0, 4, 0);
+            }
+            Kind::Nina1 | Kind::Nina3 | Kind::Sa72008 | Kind::Sa0037 => {
+                memory.map_program(0, 4, 0);
+            }
+            Kind::Hes => {
+                memory.map_program(0, 4, 0);
+                memory.name_banks = HORIZONTAL;
+            }
             Kind::Ic161OneScreen | Kind::Sunsoft2b | Kind::Jf16 => memory.name_banks = [0; 4],
             Kind::HolyDiver => memory.name_banks = HORIZONTAL,
             Kind::Kaiketsu => {
@@ -98,18 +137,23 @@ impl Mapper for Latch {
         match self.0 {
             Kind::Jf17 | Kind::Jf19 => (data & 0x40 != 0).then_some(0),
             Kind::Un1rom | Kind::UnromM5 => None,
-            Kind::Jf11 | Kind::Jf13 | Kind::Ic139 | Kind::Sunsoft1 => None,
+            _ if self.is_only_low() => None,
             Kind::Kaiketsu => (address < 0xc000).then_some(1),
             Kind::Ic161OneScreen | Kind::Sunsoft2b | Kind::Jf16 | Kind::HolyDiver => Some(1),
             _ => Some(0),
         }
     }
     fn write(&mut self, memory: &mut Memory, _wires: &mut Wires, address: u16, data: u8) {
-        if matches!(self.0, Kind::Jf11 | Kind::Jf13 | Kind::Ic139 | Kind::Sunsoft1) {
+        if self.is_only_low() {
             return;
         }
-        // Of these boards, this is the one whose program does not answer a write too.
-        let data = if self.0 == Kind::UnromM5 { data } else { memory.conflict(address, data) };
+        // The program answers a write too, but for these.
+        let data = match self.0 {
+            Kind::UnromM5 => data,
+            Kind::ColorDreams => memory.written(address, data),
+            Kind::Agci => memory.conflict(address, data | 1),
+            _ => memory.conflict(address, data),
+        };
         let bank = usize::from(data);
         match self.0 {
             Kind::Ic161 | Kind::Ic161OneScreen => {
@@ -155,11 +199,25 @@ impl Mapper for Latch {
                 memory.name_banks = if data & 0x80 != 0 { VERTICAL } else { HORIZONTAL };
             }
             Kind::Protected(value) => memory.show_patterns(data & 3 == value),
+            // Two of these bits are for the lockout chip. Larger games of today have them too.
+            Kind::ColorDreams | Kind::Agci => {
+                memory.map_program(0, 4, bank & 0xf);
+                memory.map_patterns(0, 8, bank >> 4);
+            }
+            Kind::Sa0037 => {
+                memory.map_program(0, 4, bank >> 3 & 1);
+                memory.map_patterns(0, 8, bank & 7);
+            }
             _ => {}
         }
     }
     fn before_write_low(&self, address: u16) -> Option<Clock> {
-        self.is_low(address).then_some(0)
+        match self.0 {
+            // Its first register is the program's.
+            Kind::Nina1 if address == 0x7ffd => None,
+            Kind::Hes => self.is_low(address).then_some(1),
+            _ => self.is_low(address).then_some(0),
+        }
     }
     fn write_low(&mut self, memory: &mut Memory, _wires: &mut Wires, address: u16, data: u8) {
         if !self.is_low(address) {
@@ -176,6 +234,33 @@ impl Mapper for Latch {
                 memory.map_patterns(0, 8, bank);
             }
             Kind::Ic139 => memory.map_patterns(0, 8, bank >> 1 & 1 | bank << 1 & 2),
+            Kind::BitCorp => {
+                memory.map_program(0, 4, bank & 3);
+                memory.map_patterns(0, 8, bank >> 2 & 3);
+            }
+            Kind::Nina1 => {
+                // The memory there is written too, which the base does not do. See
+                // <https://www.nesdev.org/wiki/INES_Mapper_034>.
+                memory.write_work(address, data);
+                match address {
+                    0x7ffd => memory.map_program(0, 4, bank & 1),
+                    0x7ffe => memory.map_patterns(0, 4, bank & 0xf),
+                    _ => memory.map_patterns(4, 4, bank & 0xf),
+                }
+            }
+            Kind::Nina3 => {
+                memory.map_program(0, 4, bank >> 3 & 1);
+                memory.map_patterns(0, 8, bank & 7);
+            }
+            Kind::Hes => {
+                memory.map_program(0, 4, bank >> 3 & 7);
+                memory.map_patterns(0, 8, bank >> 3 & 8 | bank & 7);
+                memory.name_banks = if data & 0x80 != 0 { VERTICAL } else { HORIZONTAL };
+            }
+            Kind::Sa72008 => {
+                memory.map_program(0, 4, bank >> 2 & 1);
+                memory.map_patterns(0, 8, bank & 3);
+            }
             _ => {
                 memory.map_patterns(0, 4, bank);
                 memory.map_patterns(4, 4, bank >> 4);
@@ -199,6 +284,17 @@ mod tests {
         let h = HORIZONTAL;
         let v = VERTICAL;
         for (mapper, submapper, address, data, program, patterns, names) in [
+            (11, 0, 0x8000, 0x32, [8, 9, 10, 11], [24, 31], v),
+            (38, 0, 0x7000, 0x0b, [12, 13, 14, 15], [16, 23], v),
+            (38, 0, 0x6fff, 0x0b, [0, 1, 2, 3], [0, 7], v),
+            (79, 0, 0x5fff, 0x0d, [4, 5, 6, 7], [40, 47], v),
+            (79, 0, 0x5e00, 0x0d, [0, 1, 2, 3], [0, 7], v),
+            (79, 0, 0x8100, 0x0d, [0, 1, 2, 3], [0, 7], v),
+            (113, 0, 0x4100, 0x9d, [12, 13, 14, 15], [40, 47], v),
+            (113, 0, 0x4100, 0x1d, [12, 13, 14, 15], [40, 47], h),
+            (133, 0, 0x4100, 0x06, [4, 5, 6, 7], [16, 23], v),
+            (144, 0, 0xffff, 0x32, [12, 13, 14, 15], [24, 31], v),
+            (148, 0, 0xffff, 0x0d, [4, 5, 6, 7], [40, 47], v),
             (70, 0, 0xffff, 0x13, [2, 3, 14, 15], [24, 31], v),
             (152, 0, 0xffff, 0x93, [2, 3, 14, 15], [24, 31], [1; 4]),
             (72, 0, 0xffff, 0x83, [6, 7, 14, 15], [0, 7], v),
@@ -216,6 +312,7 @@ mod tests {
             (97, 0, 0xbfff, 0x83, [14, 15, 6, 7], [0, 7], v),
             (97, 0, 0xffff, 0x83, [14, 15, 0, 1], [0, 7], h),
             (140, 0, 0x6000, 0x12, [4, 5, 6, 7], [16, 23], v),
+            (148, 0, 0xffff, 0x1a, [4, 5, 6, 7], [16, 23], v),
             (180, 0, 0xffff, 0x03, [0, 1, 6, 7], [0, 7], v),
             (184, 0, 0x6000, 0x21, [0, 1, 14, 15], [4, 11], v),
         ] {
@@ -252,6 +349,39 @@ mod tests {
             let at = if mapper == 180 { 0xc000 } else { 0x8000 };
             assert_eq!(board.program(at), bank, "bank 0 is on the bus as well");
         }
+    }
+
+    #[test]
+    fn color_dreams_programs_answer_only_if_the_header_says_so_and_agcis_keep_their_lowest_bit() {
+        for (mapper, submapper, rom, data, bank) in
+            [(11, 0, 1, 2, 2), (11, 2, 1, 2, 0), (144, 0, 1, 2, 1), (144, 0, 2, 3, 2)]
+        {
+            let c = crate::board::Cartridge { mapper, submapper, ..cartridge(16, 8) };
+            let mut board = Banked::new(&c, Latch::of(mapper, submapper).unwrap()).unwrap();
+            board.memory.program[5] = rom;
+            board.write(&mut wires(), 0x8005, data);
+            assert_eq!(board.program(0xe000), 4 * bank + 3, "{mapper}.{submapper}, {rom}, {data}");
+        }
+    }
+
+    #[test]
+    fn hes_has_the_highest_bit_of_its_patterns_apart() {
+        let mut board = Banked::new(&cartridge(32, 128), Latch::of(113, 0).unwrap()).unwrap();
+        assert_eq!(board.memory.name_banks, HORIZONTAL);
+        board.write(&mut wires(), 0x4100, 0x41);
+        assert_eq!((programs(&mut board), board.pattern(0)), ([0, 1, 2, 3], 72));
+    }
+
+    #[test]
+    fn nina_001_has_its_registers_in_its_memory() {
+        let mut board = Banked::new(&cartridge(8, 64), Latch::of(34, 1).unwrap()).unwrap();
+        assert_eq!(programs(&mut board), [0, 1, 2, 3]);
+        for (address, data) in [(0x7ffd, 0xff), (0x7ffe, 0xf3), (0x7fff, 0xf2), (0x7ffc, 9)] {
+            board.write(&mut wires(), address, data);
+            assert_eq!(board.read(&mut wires(), address), Some(data));
+        }
+        assert_eq!(programs(&mut board), [4, 5, 6, 7]);
+        assert_eq!([0, 0x0fff, 0x1000, 0x1fff].map(|a| board.pattern(a)), [12, 15, 8, 11]);
     }
 
     #[test]

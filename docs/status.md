@@ -8,8 +8,8 @@ next.
 - **The console:** NTSC, PAL and Dendy, with all instructions, a picture that is drawn dot
   by dot, and all five channels of sound. All 147 tests of AccuracyCoin (commit
   `fa5e1346`) pass, as on the base. They are for NTSC and mapper 0.
-- **Games:** [68 mappers](hw/mappers.md), which are all that the lab's list of
-  releases has. Some of their boards lack sound or a device, as below.
+- **Games:** [83 mappers](hw/mappers.md). They are all that the lab's list of releases has,
+  and some of unlicensed games. Some of their boards lack sound or a device, as below.
 - **Controllers:** two, [four with the NES's or the Famicom's
   adapter](hw/input.md#four-players), a light gun, a Power Pad and a paddle: what the
   header says, or what the menu says.

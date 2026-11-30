@@ -70,7 +70,7 @@ one for those that do not. These have their own:
 - the boards that most games have;
 - every board that watches the PPU, as a call at each of its addresses was clearly
   slower;
-- MMC2 and Sunsoft-4, which are asked something at each read (`Mapper::READS`);
+- MMC2, Sunsoft-4 and Maxi 15's D-1012, which are asked something at each read (`Mapper::READS`);
 - FME-7, whose games were slower when it was shared.
 
 A mapper that watches the PPU or has `READS` cannot be shared: that does not
@@ -84,7 +84,7 @@ console it is in. Code that all boards share, such as a counter of cycles, reads
 them from `Wires` instead. Sound takes its tables when the console is made.
 
 **A third console for each board made the build of the core's tests 152 seconds
-long.** On a Dendy, all boards are behind a pointer (`boards/any.rs`), in four types:
+long.** On a Dendy, all boards are behind a pointer (`boards/any.rs`), in five types:
 one for each kind of need that boards have (`WATCHES`, `COUNTS`, `SEES_PPU`). The
 build then took 106 seconds. In two games, a Dendy was 17% and 20% slower than NTSC,
 and still ran more than 1,000 frames a second.
