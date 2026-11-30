@@ -30,7 +30,7 @@ const USAGE: &str = r#"usage:
   nesemu-lab vouch FILE --by agent|person [--out DIR]
       notes what was seen of this build's runs. FILE is JSON: {"in-game": [RUN...],
       "playable": {RUN: MOVIE}}. RUN is a run's folder, and MOVIE is as in forge's data::Movie.
-      In game needs a proof that the controls work, and somebody who saw in control.jpg
+      In game needs a proof that the directions work, and somebody who saw in control.jpg
       that they were measured in the game. Playable needs a movie whose ending was seen
   nesemu-lab pack FOLDER --database DIR [--out DIR]
       write what is published of this build's runs to a new folder: a batch for
@@ -280,6 +280,9 @@ fn vouch(args: &Args) -> Result<(), String> {
         if record.movie.is_none() && !record.control.is_some_and(|c| c.proven()) {
             return Err(format!("{name}: nothing proves that its controls work"));
         }
+        if record.movie.is_none() && !record.directions {
+            return Err(format!("{name}: only A or Start did something, as in a demo"));
+        }
         record.vouched = Some(by);
     }
     for name in seen.in_game.iter().chain(seen.playable.keys()) {
@@ -374,9 +377,10 @@ mod tests {
         for (n, game) in games::all().into_values().take(3).enumerate() {
             let mut record = Record::new(&game);
             (record.outcome, record.first_picture) = (Outcome::Running, Some(1.0));
-            // The controls of the first one were proven.
+            // The controls of the first two were proven, and only the first one's directions.
             record.control =
-                (n == 0).then_some(Control { noise: 0.0, left_right: 20.0, idle_input: 20.0 });
+                (n < 2).then_some(Control { noise: 0.0, left_right: 20.0, idle_input: 20.0 });
+            record.directions = n == 0;
             let folder = record.folder(&out);
             std::fs::create_dir_all(&folder).unwrap();
             record.write(&folder).unwrap();
@@ -406,7 +410,7 @@ mod tests {
             .unwrap();
         let mut now = stages();
         now.sort();
-        assert_eq!(now, [Stage::Picture, Stage::InGame, Stage::Playable]);
+        assert_eq!(now, [Stage::Responds, Stage::InGame, Stage::Playable]);
         let _ = std::fs::remove_dir_all(out);
     }
 

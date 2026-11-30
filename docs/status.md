@@ -26,7 +26,9 @@ next.
 A game is known by what is in it. Its header is believed, but for one list of games [for
 four players](hw/input.md#four-players).
 [What each game did](https://emuforge.org/emulators/nesemu/compatibility/) is on
-emuforge.org. **A game that started there was not played by anybody.**
+emuforge.org. **In game** means that the directions worked there, and **playable** that a movie
+[ran it to its end](testing.md#games-that-were-run-to-their-end). Nobody played those games
+for this: an agent looked at their pictures.
 
 ## What is missing
 
@@ -57,6 +59,6 @@ and what is missing here. Take a row out when a test shows that it is kept.
 | 4. Button mapping | the menu can change every button, but the mapping is the app's own (`controls.txt`), and is the same for all games, gamepads and players |
 | 5. The base and settings | parts of the base ([Features](features.md)). The list of settings is the app's, and no front end can read it |
 | 8. Pure and lean | it contains no extras. There is no speed standard, and no command that measures it |
-| 9. Proof | the lab (`apps/nesemu-lab`) has no movies and no live sessions, and the accuracy run is not in CI |
+| 9. Proof | the lab (`apps/nesemu-lab`) plays back no movies itself and has no live sessions, and the accuracy run is not in CI |
 
 Commandments 6, 7 and 10 are followed so far, and have to stay so.

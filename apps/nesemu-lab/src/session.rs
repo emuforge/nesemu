@@ -205,6 +205,7 @@ pub fn play(game: &[u8], seconds: u64, folder: &Path, record: &mut Record) -> Re
                 .find(|(_, control)| control.proven());
             if let Some((n, control)) = found {
                 (best, record.control) = (n, Some(control));
+                record.directions = PAIRS[n] != [A, START];
                 write_picture(&measured(folder), &rgb_of(&*nes))?;
             }
         }

@@ -58,7 +58,7 @@ It measures no speed. **How far a game got is a stage, and each one has its evid
 |---|---|
 | `picture` | it showed a picture |
 | `responds` | **the controls change the picture.** Every five seconds, the lab goes on from the same state for one second without input, and with each of two. The console always does the same, so whatever differs is what the input did. It tries left and right first, then up and down, and then A and Start. Other devices that are plugged in get two different inputs too. Only the dots that are not the same in all runs are compared, and forge decides whether that is a proof. It can be in a menu |
-| `in-game` | the same, and an agent or a person saw that it was measured in the game. The lab keeps that picture as `control.jpg` |
+| `in-game` | the same **with directions**, and an agent or a person saw that it was measured in the game. A demo that Start ends looks like a game, so A and Start are no proof of one. The lab keeps that picture as `control.jpg` |
 | `playable` | **it was run to its end by a movie, and an agent or a person saw that ending.** Its authors, license and link are in the result, as its license asks for that. It can still have faults |
 
 What was seen is noted with `nesemu-lab vouch FILE --by agent`, before `pack`. A run

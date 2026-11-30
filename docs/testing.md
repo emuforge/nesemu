@@ -67,8 +67,9 @@ cargo build --release -p nesemu-dev          # the new one: keep a copy as NEW
 
 - **Keep it to a minute or two:** few games (`--every 24` and `--random 900`), and those of
   the boards that you changed. That is enough for a commit or a push. **Running all
-  games and movies is not part of that.** It takes half an hour or more, and is only for a
-  very large change, when an owner asks for it.
+  games and movies is not part of that.** It takes half an hour or more. Like
+  [`shadow`](#the-shadow-switch), it is for owners and maintainers, together with the full
+  sweep that brings the compatibility information up to date.
 - `compare` reports the first frame that differs, and whether it is in memory, the
   picture, the sound or the state. It does not need a quiet computer. `times` does.
 - **Movies get further into games than random buttons do.** `tools/movies.py match` finds your games
@@ -101,6 +102,30 @@ frames each) and states loaded in the middle of those. AccuracyCoin passed all
 147 again. **The full comparison was not run again after these fixes.** The runs
 with the older core do not test the new boards, as it does not have them. Most of their
 games were [compared with the base](hw/differences.md).
+
+### Games that were run to their end
+
+`nesemu-dev shot` (at `031d039`) ran 222 of the 225 movies with their start moved by -1, 0, 1 and 2
+frames, and took pictures from after their last input. The other three are for boards that nesemu
+does not have. **In eleven releases of ten games the ending was seen:**
+
+| Game | Movie | Start |
+|---|---|---|
+| Advanced Dungeons & Dragons - Heroes of the Lance (USA) | [4147M](https://tasvideos.org/4147M) | 0 |
+| Commando (USA) | [6736M](https://tasvideos.org/6736M) | 0 |
+| Dragon's Lair (USA) | [4957M](https://tasvideos.org/4957M) | 0 |
+| Ikari Warriors (USA) | [3450M](https://tasvideos.org/3450M) | 1 |
+| Jaws (USA) | M100174 in [the archive](https://github.com/ToolAssisted-run/archive) | 0 |
+| Kung Fu (Japan, USA), its first round | [6908M](https://tasvideos.org/6908M) | 1 |
+| Mighty Bomb Jack (USA) | [5847M](https://tasvideos.org/5847M) | 0 |
+| Mighty Bomb Jack (Japan) | [6472M](https://tasvideos.org/6472M) | 0 |
+| Rush'n Attack (USA) | [499M](https://tasvideos.org/499M) | -1 |
+| Super Spike V'Ball (USA), the world cup | [3646M](https://tasvideos.org/3646M) | 0 |
+| Zelda II - The Adventure of Link (USA) | [3225M](https://tasvideos.org/3225M) | 0 |
+
+Who made each one, and its license, is on the game's page on emuforge.org. The others
+mostly lose sync, which says nothing about whether those games can be played. About half of them hold
+opposite directions, which nesemu does not pass on.
 
 ### The `shadow` switch
 

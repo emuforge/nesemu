@@ -37,6 +37,9 @@ pub struct Record {
     /// What its controls did, where they did the most that can be played.
     #[serde(default)]
     pub control: Option<Control>,
+    /// Whether the directions did it. With A and Start, it can be a demo that ends.
+    #[serde(default)]
+    pub directions: bool,
     /// Who saw that the controls were measured in its game, or saw its ending.
     #[serde(default)]
     pub vouched: Option<Who>,
@@ -61,6 +64,7 @@ impl Record {
             first_picture: None,
             scenes: 0,
             control: None,
+            directions: false,
             vouched: None,
             movie: None,
         }
