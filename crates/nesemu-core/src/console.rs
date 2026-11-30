@@ -523,6 +523,7 @@ impl<B: Board> Machine<B> {
     fn read_port(&mut self, wires: &mut Wires, port: usize) -> u8 {
         match self.ports.kind {
             Controllers::Four => self.ports.read_four(port, &mut self.pads[port]),
+            Controllers::FamicomFour => self.ports.read_famicom_four(port, &mut self.pads[port]),
             Controllers::LightGun if port == 1 => {
                 if self.ports.input.aim.is_some() {
                     self.update(wires, 0);
@@ -1598,6 +1599,7 @@ mod tests {
         let (_, mut game) = games().remove(0);
         for (format, device, controllers) in [
             (8, 0x02, Controllers::Four),
+            (8, 0x03, Controllers::FamicomFour),
             (8, 0x1c, Controllers::Four),
             (8, 0x08, Controllers::LightGun),
             (8, 0x0c, Controllers::PowerPad),

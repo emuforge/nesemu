@@ -51,6 +51,8 @@ its problems here, and not to them.
   - what players use (`crates/nesemu-core/src/input.rs`), from `NstInpAdapter`,
     `NstInpPad`, `NstInpPaddle`, `NstInpPowerPad` and `NstInpZapper` in
     `source/core/input`, and `source/core/NstCartridgeInes.cpp`;
+  - that two games in `crates/nesemu-core/src/four_players.rs` are for four players, from
+    `NstDatabase.xml`;
   - frames and reads of nothing (`crates/nesemu-core/src/console.rs`), from
     `source/core/NstMachine.cpp` and `source/core/board/NstBoard.cpp`.
 

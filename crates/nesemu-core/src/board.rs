@@ -1,6 +1,7 @@
 //! Cartridges: the file's header, and the boards.
 
 use crate::cpu::{Clock, Wires};
+use crate::four_players;
 use crate::ppu::View;
 use crate::region::Region;
 use crate::sound::Played;
@@ -274,7 +275,11 @@ impl Cartridge {
             pattern_ram,
             work,
             battery: header[6] & 2 != 0,
-            device: if new { header[15] & 0x3f } else { 0 },
+            device: match if new { header[15] & 0x3f } else { 0 } {
+                // It says nothing, or only standard controllers.
+                device @ (0 | 1) => four_players::device(program, patterns).unwrap_or(device),
+                device => device,
+            },
             region: match header[12] & 3 {
                 1 if new => Region::Pal,
                 3 if new => Region::Dendy,

@@ -10,7 +10,8 @@ next.
   `fa5e1346`) pass, as on the base. They are for NTSC and mapper 0.
 - **Games:** [68 mappers](hw/mappers.md), which are all that the lab's list of
   releases has. Some of their boards lack sound or a device, as below.
-- **Controllers:** two or four, a light gun, a Power Pad and a paddle: what the
+- **Controllers:** two, [four with the NES's or the Famicom's
+  adapter](hw/input.md#four-players), a light gun, a Power Pad and a paddle: what the
   header says, or what the menu says.
 - **The app:** it opens a `.nes` file, or a `.zip` with one. It has a menu,
   settings, buttons that can be changed, fullscreen, screenshots, fast forward and
@@ -22,7 +23,8 @@ next.
 - **The reset button** is in the core (`Nes::reset`), and memory stays. The app's
   `Reset game` turns the console off and on.
 
-A game is known by what is in it, and its header is always believed.
+A game is known by what is in it. Its header is believed, but for one list of games [for
+four players](hw/input.md#four-players).
 [What each game did](https://emuforge.org/emulators/nesemu/compatibility/) is on
 emuforge.org. **A game that started there was not played by anybody.**
 

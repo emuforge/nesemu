@@ -62,7 +62,15 @@ static SETTINGS: [Setting; 3] = [
     Setting {
         name: "controllers",
         label: "Plugged in",
-        values: Values::Choice(&["Auto", "Two", "Four", "Light gun", "Power Pad", "Paddle"]),
+        values: Values::Choice(&[
+            "Auto",
+            "Two",
+            "Four",
+            "Light gun",
+            "Power Pad",
+            "Paddle",
+            "Four (Famicom)",
+        ]),
         default: 0,
         at_reset: false,
     },
@@ -112,6 +120,7 @@ fn controllers(value: i32, made_for: Controllers) -> Controllers {
         3 => Controllers::LightGun,
         4 => Controllers::PowerPad,
         5 => Controllers::Paddle,
+        6 => Controllers::FamicomFour,
         _ => made_for,
     }
 }

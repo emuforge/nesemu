@@ -3,6 +3,7 @@
 //! Ported from Nestopia's `NstInpAdapter`, `NstInpPad`, `NstInpPaddle`, `NstInpPowerPad`,
 //! `NstInpZapper` and `NstCartridgeInes` (`ATTRIBUTION.md`).
 
+use crate::four_players;
 use crate::ppu::{HEIGHT, WIDTH};
 use forge_state::{StateIo, Stateful};
 
@@ -12,8 +13,10 @@ pub enum Controllers {
     /// Two controllers.
     #[default]
     Two,
-    /// Four controllers, with the adapter that they need.
+    /// Four controllers, with the NES's adapter.
     Four,
+    /// Four controllers, with the Famicom's adapter.
+    FamicomFour,
     /// A light gun in the second port.
     LightGun,
     /// A Power Pad in the second port.
@@ -27,7 +30,8 @@ impl Controllers {
     pub fn of(device: u8) -> Self {
         match device {
             // With the second number, each player holds two controllers.
-            0x02 | 0x1c => Self::Four,
+            four_players::NES | 0x1c => Self::Four,
+            four_players::FAMICOM => Self::FamicomFour,
             0x08 => Self::LightGun,
             0x0b | 0x0c => Self::PowerPad,
             0x0f => Self::Paddle,
@@ -183,6 +187,12 @@ impl Ports {
         }
     }
 
+    /// Reads one side of the Famicom's adapter. It sends the third and the fourth controller at
+    /// the same time as the first two, in the bit next to theirs.
+    pub fn read_famicom_four(&mut self, side: usize, first: &mut Pad) -> u8 {
+        first.read() | self.pads[side].read() << 1
+    }
+
     /// Reads the Power Pad.
     pub fn read_mat(&mut self) -> u8 {
         let sent = self.mat;
@@ -296,6 +306,26 @@ mod tests {
             let byte = |bits: &[u8]| bits.iter().rev().fold(0, |all, bit| all << 1 | bit);
             assert_eq!((byte(&sent[..8]), byte(&sent[8..16])), (0b0001_0101, 0b1000_0010));
             assert_eq!(sent[16..], [0, 0, name[0], name[1], 0, 0]);
+        }
+    }
+
+    #[test]
+    fn the_famicoms_adapter_sends_both_controllers_of_a_side_at_once() {
+        for side in [0, 1] {
+            let mut ports = Ports::new(Controllers::FamicomFour);
+            let mut first = Pad::NEW;
+            first.hold(0b0001_0101);
+            ports.pads[side].hold(0b1000_0010);
+            ports.pads[1 - side].hold(0b0100_1000);
+            for on in [true, false] {
+                first.strobe(on);
+                ports.strobe(on);
+            }
+            let sent: Vec<u8> = (0..9).map(|_| ports.read_famicom_four(side, &mut first)).collect();
+            let byte = |bit: u8| sent[..8].iter().rev().fold(0, |all, s| all << 1 | s >> bit & 1);
+            assert_eq!((byte(0), byte(1)), (0b0001_0101, 0b1000_0010));
+            // After their buttons, controllers send ones.
+            assert_eq!(sent[8], 3);
         }
     }
 

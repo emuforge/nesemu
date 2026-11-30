@@ -29,8 +29,9 @@ UNIF and disk files, cannot be opened.
 
 ## When the header is wrong
 
-**nesemu believes the header.** It has no list of games that corrects it. The base
-does have one, and sometimes the two differ:
+**nesemu believes the header.** Its one list of games is [for four
+players](input.md#four-players). The base has a list that corrects headers, and
+sometimes the two differ:
 
 | Game | Difference |
 |---|---|

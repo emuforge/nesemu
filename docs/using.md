@@ -32,7 +32,8 @@ plugged in. **When a header is wrong, the game can look wrong or not start.**
 There is no double click while the mouse is a light gun or a paddle.
 
 On a gamepad, the D-pad or the left stick is the D-pad, the right button is A and
-the bottom one is B. Up to four gamepads can be used, and plugged in at any time.
+the bottom one is B. Up to four gamepads can be used, and plugged in at any time: each is
+the next player's. A game for four players [needs no setting](hw/input.md#four-players).
 **The menu can change every button of a controller,** and the keys for the first
 player. It writes `controls.txt`, and deleting that file gives the defaults back.
 
@@ -46,7 +47,7 @@ The menu has all of them, and keeps them in `settings.txt`.
 | Aspect | 4:3, with square dots, or the whole window |
 | Volume | 0 to 100% |
 | Region | what the header says (Auto), NTSC, PAL or Dendy. **It is used after a reset** |
-| Plugged in | what the header says (Auto), two or four controllers, a light gun, a Power Pad or a paddle |
+| Plugged in | what the header says (Auto), two or four controllers (with the NES's or the Famicom's adapter), a light gun, a Power Pad or a paddle |
 | Square dots | with the aspect "Square", how wide a dot is for its height: 1:1, or 8:7 as on an NTSC television |
 
 The aspect "8:7" of older builds is now "Square" with 8:7 dots, and has to be chosen
