@@ -54,14 +54,18 @@ that, and what to look at first when something differs, is in
 What it finds about the base's project is not published, and neither is any
 comparison of speed or quality.
 
-At `91bb4f5`, a full set of 2,379 games was compared in memory, for 3,600 frames
+At `522fd33`, a full set of 2,379 games was compared in memory, for 3,600 frames
 each:
 
 | Games | Result |
 |---|---|
-| 2,305 | the same in memory after each frame. 8 of them differ in pictures, and only until [their name tables](hw/files.md#when-the-header-is-wrong) are turned around |
-| 62 | not the same. 52 have a header that names [a device that is not here](hw/input.md#what-is-not-emulated), and 2 more are for the Power Glove. For 5, [the header and the base's list differ](hw/files.md#when-the-header-is-wrong). The other 3 are the [*Karaoke Studio* games](hw/differences.md#what-is-not-known) |
+| 2,308 | the same in memory after each frame. 8 of them differ in pictures, and only until [their name tables](hw/files.md#when-the-header-is-wrong) are turned around |
+| 59 | not the same. 49 have a header that names [a device that is not here](hw/input.md#what-is-not-emulated), and 2 more are for the Power Glove. For 5, [the header and the base's list differ](hw/files.md#when-the-header-is-wrong). The other 3 are the [*Karaoke Studio* games](hw/differences.md#what-is-not-known) |
 | 12 | not compared, as the base does not start them. They all start here |
+
+No game was worse than at `91bb4f5`, before the sound of MMC5 and 5B and the
+[Famicom's four-player adapter](hw/input.md#four-players). That adapter is why 3 more
+are the same. AccuracyCoin passed all 147 tests.
 
 **Use the same console, devices and volumes on both.** To run one as PAL or Dendy
 needs the base in that mode, and [the base's front end](hw/apu.md#cartridges-with-sound) changes the
