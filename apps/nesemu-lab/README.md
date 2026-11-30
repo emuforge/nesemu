@@ -27,8 +27,10 @@ as in No-Intro's sets.
 
 - A title has one line for each release. Files with the same ROM are one release.
 - To add a release, add its line, with the first 8 digits of the SHA-1 at the
-  release's end. Check that it was licensed and sold at retail. A title's id never
-  changes once it is published.
+  release's end. Check that it was sold while the console was. **Unlicensed games are in the
+  list, and pirate copies, later releases and what could be pornographic are not.** A
+  title's id never changes once it is published. When another publisher's version of a
+  game is a different one, as Tengen's *Tetris* is, it is a title of its own.
 - A game whose NES 2.0 header says that it is for PAL or Dendy consoles alone runs
   as on one. Any other game runs as on an NTSC console.
 - A game that only ever shows one colour has its last frame as its picture. That is
