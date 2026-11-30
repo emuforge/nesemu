@@ -29,6 +29,24 @@ does that, with a test.
 | Games in one (41, 46, 228, 234) | go back to their menus when the reset button is pressed. The base does that only for 46, and only for its program | their pages, as linked above. [46](https://www.nesdev.org/wiki/INES_Mapper_046) says only that the base and another emulator do it |
 | Codemasters' boards (71) | with an old header, has a register for the name table only at `$9000-$9FFF`. The base has it at `$8000-$9FFF` in smaller games that it does not know, where others write too | [mapper 71](https://www.nesdev.org/wiki/INES_Mapper_071) |
 | Games of four in one (232.1) | swaps the two bits that choose a game. The second entry of all seven menus starts the game that the menu names. On the base, six start the third game, and the *Pegasus* one stays at its menu | [submappers](https://www.nesdev.org/wiki/NES_2.0_submappers) |
+| TXC 01-22000-400 (36) | has its chip, and its own latch for the patterns. The base takes both from what is written to `$8400-$FFFE`. *F-15 City War* and *Volley Ball* (Spain) show wrong tiles there, and right ones here | [36](https://www.nesdev.org/wiki/INES_Mapper_036) |
+| TXC's chip (132, 173) | counts and inverts. *Rad Racket* (132) and *Puzzle* (173) show wrong tiles on the base, and *F-15 City War* (Taiwan, 173) shows nothing. In *Qi Wang* (Taiwan, 132), four bytes differ: that they are from what the chip gives back is likely | [132](https://www.nesdev.org/wiki/INES_Mapper_132), [173](https://www.nesdev.org/wiki/INES_Mapper_173) |
+| JV001 (136, 147, 172) | is there. The base has a latch, and adds 3 to it for 136. *Die Bian* (136) shows wrong tiles there. All others agree | [136](https://www.nesdev.org/wiki/INES_Mapper_136), [147](https://www.nesdev.org/wiki/INES_Mapper_147), [172](https://www.nesdev.org/wiki/INES_Mapper_172) |
+| Super Mega P-4070 (172) | chooses its name tables, and starts as if the chip inverts. **The last is a guess:** the title of *Venice Beach Volleyball* is drawn before the game uses the chip, and is not there otherwise | the first: [172](https://www.nesdev.org/wiki/INES_Mapper_172). The second: the title |
+| 8259D (137) | has its values for the name tables the other way around. Only then do the stones that *The Great Wall* scrolls to fit at the screen's edge. With "simple" on, its banks are as documented. Its game did not use that | [137](https://www.nesdev.org/wiki/INES_Mapper_137) |
+| Sachen's 74LS374N (150) | can be read, has fewer registers that choose banks, and other name tables for two of its four values. *Olympic I.Q.* (Korea) shows a logo and a year that the base does not. In *Chess Academy*, one byte differs from frame 1,493 on, and why is not known | [150](https://www.nesdev.org/wiki/INES_Mapper_150) |
+| TC-112 (193) | has a register for the name tables | [193](https://www.nesdev.org/wiki/INES_Mapper_193) |
+| DIS23C01 (156) | has one register less, and shows other name tables at once | [156](https://www.nesdev.org/wiki/INES_Mapper_156) |
+| FC-001 (163) | chooses the patterns by the part of the name table and not by the line, has the bit that can be flipped, and starts with bank 3. *Chongwu Gaoda Zhan Ji*'s title has wrong tiles on the base | [163](https://www.nesdev.org/wiki/INES_Mapper_163) |
+| cy2000-3 (164) | has its serial memory, and its name tables. Its bits for the program are as documented, and not as on the base. *Yingtao Xiao Wanzi* agrees | [164](https://www.nesdev.org/wiki/INES_Mapper_164) |
+| Hengge Dianzi (177) | has banks of memory | [177](https://www.nesdev.org/wiki/INES_Mapper_177) |
+| FS305 (178) | has all four modes and banks of memory, and shows a new bank after any write. The two releases of *Boxing Soccer* need the last, and stay black on the base | [178](https://www.nesdev.org/wiki/INES_Mapper_178) |
+| Mapper 212 | has a bit that can be read | [212](https://www.nesdev.org/wiki/INES_Mapper_212) |
+| Mapper 227 | has the memory that a header lists. Its three games do not start on the base, which has none | [227](https://www.nesdev.org/wiki/INES_Mapper_227) |
+| Mapper 242 | chooses its name tables, and can have 16 KiB there twice, as it starts. *Shanghai Tycoon* only starts with that. The ship of *Juezhan Taipingyang* and the poem of *Sanguo Taoyuan Ji* are whole only with those name tables | [242](https://www.nesdev.org/wiki/INES_Mapper_242) |
+| *Fengshenbang* (246) | has only 2 KiB of memory, and another bank for the vectors. In the runs, only one byte of the stack differed, in 20 frames. That it is from a read where the base has memory is likely | [246](https://www.nesdev.org/wiki/INES_Mapper_246) |
+| *Golden Five* (104) | can choose a game without locking | [Pegasus 5 in 1](https://www.nesdev.org/wiki/PEGASUS_5_IN_1) |
+| *Mi Hun Che* (27) | takes its name table from the same bit of the address as its patterns | [27](https://www.nesdev.org/wiki/INES_Mapper_027) |
 | QTa (547) | is there | [547](https://www.nesdev.org/wiki/NES_2.0_Mapper_547), but for what is below |
 
 Every game of these boards that runs on both was compared, but for the unlicensed
@@ -46,6 +64,22 @@ that could be. `Why` above says where games show which side is right. Otherwise 
   seconds for each. The others were not started.
 - After a reset in a game, one cartridge each of 41, 46 and 228, and two of 234, showed how they
   start, and then their menu or, on 234, a page of text.
+
+**Games of the boards from Asia were compared too, for 1,800 frames with one script of
+buttons:** those of mappers 27, 36, 81, 104, 112, 132, 136 to 139, 141, 143, 145, 147, 150, 156,
+163, 164, 172, 173, 177, 178, 190, 193, 212, 216, 227, 240 to 242, 244, 246 and 521. Each one ran on
+the kind of console that its header names, on both. Of 114 releases, 85 agree in memory after each
+frame and in all 30 pictures. The others:
+
+| Games | What differs |
+|---|---|
+| 19 that are wrong on the base, or do not start there | named above. *Juezhan Taipingyang* has three releases |
+| *Qi Wang* (132), *Chess Academy* (150), *Fengshenbang* (246, three releases) | a few bytes, as above |
+| both games of mapper 143 | only memory that they never write. The base starts it with other values for them. They start here, and all pictures agree |
+| *Sanguozhi - Chibi zhi Zhan* (112) | two bytes. The header lists memory, and the base's list does not |
+| *War in the Gulf* (193) and *Yongzhe Dou Elong VIII* (242) | two or three bytes of the stack, in one frame and in two. Why is not known |
+
+A picture of one colour agrees with any other, so the memory matters more. All 114 games show pictures here.
 
 ## QTa's characters
 

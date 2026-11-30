@@ -124,8 +124,12 @@ unlicensed games from Asia have one of them.
 | 157 | Bandai Datach | a serial memory of its own, and another on a cartridge that lists one. Counts cycles. **There is no barcode reader.** Its own memory is saved with each game, and games do not share it. Own name tables |
 | 158 | Tengen's RAMBO-1 (800037) | 64, where the highest bit of each of the pattern banks that are seen first chooses a name table. *Alien Syndrome* |
 | 159 | Bandai LZ93D50 | counts cycles, with a 128-byte serial memory when the header lists it. Own name tables |
+| 163 | Nanjing FC-001 | with a bit set, each half of a name table has its own 4 KiB of patterns. Two bits of what is written can change places, and one bit can be read back. **Submapper 1,** with a speech chip, does not start |
+| 164 | Yancheng cy2000-3 | a 93C66 serial memory with 512 bytes keeps the save, and is the only memory here. **Its mode with one bit for each dot is not here.** *Yingtao Xiao Wanzi*, the only game in the list, did not use it in 90 seconds. Own name tables |
 | 172 | Super Mega P-4070 | the [JV001](#the-chips-that-games-check) with its pins the other way around. Whether it inverts chooses the name tables. Own name tables |
 | 173 | Idea-Tek's board | TXC's [chip that games check](#the-chips-that-games-check). Whether it inverts chooses the patterns |
+| 177 | Hengge Dianzi | as 241, with a bit for the name tables and banks of memory. Without speech. Own name tables. **Submapper 1,** with more memory for patterns, does not start |
+| 178 | Waixing FS305 and others | four ways to have banks of program, and banks of memory. Submapper 1's sensor never sees anything, and what its bit then is, is not known. **Submappers 2 and 3,** with a speech chip and with solder pads, do not start. Own name tables |
 | 180 | UNROM M5 | the second bank changes, not the first. No bus conflicts |
 | 184 | Sunsoft-1 | |
 | 185 | CNROM with protection | submappers 4 to 7 say which value shows the patterns, and `$FF` is read while they are off. **A file without one of these does not start.** Bus conflicts |
@@ -137,11 +141,15 @@ unlicensed games from Asia have one of them.
 | 210 | Namco 340, or Namco 175 (submapper 1) | a 175 has 2 KiB of memory that can be turned off, and its own name tables. A 340 chooses its own |
 | 212 | cartridges with many games | the address has its bits. The solder pads that choose a menu are all 0. Own name tables |
 | 216 | RCM GS-2015, of *Magic Jewelry II* | the address has its bits |
+| 227 | cartridges with many games, and games with a battery | the address has its bits. Games with a battery do not have the modes that are like UNROM's. Own name tables. Without solder pads and protected memory for patterns. **Submappers 1 and 2,** which have those, do not start |
 | 228 | *Action 52* and *Cheetahmen II* | the address has nearly all of its bits. Own name tables |
 | 232 | Codemasters BF9096 | games of four in one. Two bits choose which 64 KiB they have. Submapper 1 has those bits the other way around |
 | 234 | D-1012 of the *Maxi 15* cartridges | **what the program reads at a register is what the register gets.** A bit chooses ROMs 3 and 4. The one that turns them off is not here. Own name tables |
 | 240 | C&E's boards of *Jing Ke Xin Zhuan* and *Sheng Huo Lie Zhuan* | the register is at all of `$4020-$5FFF`, as no header says which board it is |
+| 241 | BNROM with memory | no bus conflicts. Without speech |
+| 242 | as 227 | with up to 512 KiB of program. A cartridge with a second ROM, and so more of it, does not start. Own name tables |
 | 244 | C&E's board of *Decathlon* | as on the base: it is not documented |
+| 246 | C&E G0151-1, of *Fengshenbang* | 2 KiB of memory at `$6800-$6FFF`. Reads of the vectors, and of some bytes before them, have a bit of the bank set |
 
 ## The chips that games check
 
