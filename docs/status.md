@@ -11,7 +11,7 @@ next.
 - **Games:** [136 mappers](hw/mappers.md). They are all that the lab's list needs, but for five
   unlicensed releases. Games for other boards do not start. Some of their boards lack sound or a device, as below.
 - **Controllers:** two, [four with the NES's or the Famicom's
-  adapter](hw/input.md#four-players), a light gun, a Power Pad and a paddle: what the
+  adapter](hw/input.md#four-players), a light gun, a Power Pad, a paddle and the Famicom keyboard: what the
   header says, or what the menu says.
 - **The app:** it opens a `.nes` file, or a `.zip` with one. It has a menu,
   settings, buttons that can be changed, fullscreen, screenshots, fast forward and
