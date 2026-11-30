@@ -12,5 +12,10 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# For developers, and never in a build that is published or measured: each line that is drawn at
+# once is also drawn dot by dot, and has to be the same (docs/testing.md). The tests always do it.
+shadow = []
+
 [dependencies]
-forge-state = { git = "https://github.com/emuforge/forge", rev = "6ca06491f4352dcc77ca6405279a6379c7707cda" }
+forge-state = { git = "https://github.com/emuforge/forge", rev = "8b680d373028013a6adcc33adb57c4b67ca8dcf5" }

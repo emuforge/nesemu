@@ -31,6 +31,9 @@ use crate::{
 
 /// How many cycles the PPU's own data bus keeps a bit for: about 20 frames. It differs between chips.
 const DECAY: u64 = 600_000;
+/// How many dots before `$2002` can change the PPU catches up again when it is read. DMA takes up
+/// to 4 cycles twice while it is.
+const STILL_DOTS: Clock = 40;
 
 /// When `$2007` is read again within this many master clocks, the second read gets what the first
 /// one left. It is a cycle of an NTSC console, and shorter than one on PAL and Dendy, so there it
@@ -67,6 +70,12 @@ pub struct Machine<B> {
 
 impl<B: Board> Bus for Machine<B> {
     const CYCLE: Clock = B::CYCLE;
+    const PLAIN: bool = B::PLAIN;
+
+    #[inline(always)]
+    fn program_ahead(&self, address: u16) -> Option<&[u8; 4]> {
+        if address >= 0x8000 { self.board.program_ahead(address) } else { None }
+    }
 
     #[inline(always)]
     fn read(&mut self, wires: &mut Wires, address: u16) -> u8 {
@@ -86,12 +95,22 @@ impl<B: Board> Bus for Machine<B> {
     }
 
     fn run(&mut self, wires: &mut Wires) -> Clock {
-        if B::COUNTS {
+        if B::COUNTS && (!B::TIMED || self.board.interrupts_from(B::CYCLE) <= wires.now) {
             self.count_cycles(wires);
         }
         // The PPU comes first, as in the base. The cycles that DMA takes below are for the next
         // instruction to see: an interrupt in them is not one that this instruction has seen.
-        if B::WATCHES {
+        let mut quiet = NEVER;
+        if B::LINES {
+            // At the frame's end, the PPU's NMI can come before the last instructions end, and
+            // the frame can be a dot shorter. As with each instruction's end, they see both.
+            let last = wires.frame.saturating_sub(16 * B::DOT);
+            quiet = self.ppu.quiet_until::<B>(self.board.rises_left()).min(last);
+            if quiet <= wires.now {
+                self.ppu.run_to(wires, &mut self.board, wires.now);
+                quiet = self.ppu.quiet_until::<B>(self.board.rises_left()).min(last);
+            }
+        } else if B::WATCHES {
             self.ppu.run_to(wires, &mut self.board, wires.now);
         }
         // This is between instructions, so a first read that is due halts the next one's fetch.
@@ -103,12 +122,17 @@ impl<B: Board> Bus for Machine<B> {
             self.apu.raise_irq(wires, wires.now);
         }
         self.apu.run_abort(wires);
-        if B::WATCHES || B::COUNTS {
+        if B::WATCHES && !B::LINES || B::COUNTS && !B::TIMED {
             return wires.now + 1;
+        }
+        if B::TIMED {
+            quiet = quiet.min(self.board.interrupts_from(B::CYCLE));
         }
         let next = self.apu.next();
         // What halts the very next cycle is left to its read.
-        if next <= wires.now { wires.now + B::CYCLE } else { next }
+        let next = if next <= wires.now { wires.now + B::CYCLE } else { next };
+        // DMA can have taken cycles since.
+        next.min(quiet.max(wires.now + 1))
     }
 
     #[inline(always)]
@@ -187,6 +211,36 @@ impl<B: Board> Machine<B> {
 
     #[inline(never)]
     fn read_io(&mut self, wires: &mut Wires, address: u16) -> u8 {
+        // What reads `$2002` says itself whether that can be part of a wait.
+        if address & 0xe007 != 0x2002 {
+            wires.stir();
+        }
+        let data = self.read_device(wires, address);
+        if address & 0xe007 == 0x2007 {
+            self.ppu_changed(wires);
+        }
+        if B::LINES && address & 0xe007 == 0x2007 {
+            self.lines_changed(wires);
+        }
+        data
+    }
+
+    /// What the rises of the PPU's address line 12 depend on may have changed, so when the board
+    /// can interrupt has to be found again.
+    fn lines_changed(&mut self, wires: &mut Wires) {
+        wires.wake_at(wires.now);
+    }
+
+    /// What was found ahead of the PPU is not right any more.
+    fn ppu_changed(&mut self, wires: &Wires) {
+        self.ppu.still_until = 0;
+        if self.ppu.is_drawing() {
+            self.ppu.careful_until = wires.now + 2 * LINE * B::DOT;
+        }
+    }
+
+    #[inline(always)]
+    fn read_device(&mut self, wires: &mut Wires, address: u16) -> u8 {
         match address {
             0x3000 => {
                 self.update(wires, B::DOT);
@@ -228,6 +282,25 @@ impl<B: Board> Machine<B> {
 
     #[inline(never)]
     fn write_io(&mut self, wires: &mut Wires, address: u16, data: u8) {
+        self.write_device(wires, address, data);
+        if matches!(address, 0x2000..0x4000 | 0x4014) {
+            self.ppu_changed(wires);
+        }
+        if B::TIMED && address >= 0x4020 {
+            wires.wake_at(wires.now);
+        }
+        if B::LINES {
+            match address {
+                0x2000..0x4000 | 0x4014 => self.lines_changed(wires),
+                // Its own registers do not change what the PPU fetches.
+                0x8000.. => wires.wake_at(wires.now),
+                _ => {}
+            }
+        }
+    }
+
+    #[inline(always)]
+    fn write_device(&mut self, wires: &mut Wires, address: u16, data: u8) {
         match address {
             0x2000..0x4000 => match address & 7 {
                 0 => self.write_ppu_ctrl(wires, data),
@@ -339,15 +412,37 @@ impl<B: Board> Machine<B> {
         self.set_latch(wires, data);
     }
 
+    /// Whether `$2002` stays as it is for some time, so that the PPU does not have to catch up.
+    /// DMA can take cycles while it is read, so this has to be for longer than that.
+    #[inline(always)]
+    fn status_is_still(&mut self, wires: &Wires) -> bool {
+        if B::SEES_PPU || B::WATCHES && !B::LINES {
+            return false;
+        }
+        let soon = wires.now + STILL_DOTS * B::DOT;
+        if soon >= self.ppu.still_until {
+            self.ppu.still_until = self.ppu.find_still::<B>(wires.frame);
+        }
+        soon < self.ppu.still_until
+    }
+
     /// Vertical blanking is as it was when the read began. A sprite flag that is set during the
     /// read is not seen, and one that is cleared is.
     fn read_ppu_status(&mut self, wires: &mut Wires, address: u16) -> u8 {
-        self.update_for(wires, B::DOT, address);
+        self.dma(wires, address);
+        let still = self.status_is_still(wires);
+        if !still {
+            self.ppu.run_to(wires, &mut self.board, wires.now + B::DOT);
+        }
         let begin = self.ppu.status as u8;
+        let before = (self.latch, self.ppu.scroll.second, self.ppu.status);
         // This also prevents it when it was to begin at the next dot.
         self.ppu.status &= !(status::VBLANK | status::VBLANK_NEXT);
         self.ppu.scroll.second = false;
-        self.update(wires, 2 * B::DOT);
+        self.dma(wires, 0);
+        if !still {
+            self.ppu.run_to(wires, &mut self.board, wires.now + 2 * B::DOT);
+        }
         let sprites = (status::OVERFLOW | status::SPRITE_0) as u8;
         let flags = begin & (!sprites | self.ppu.status as u8);
         self.latch = self.latch & 0x1f | flags;
@@ -356,7 +451,25 @@ impl<B: Board> Machine<B> {
         for (i, at) in self.latched_at[..5].iter().enumerate() {
             kept |= u8::from(wires.total() - at < DECAY * u64::from(B::CYCLE)) << i;
         }
+        if still && before == (self.latch, self.ppu.scroll.second, self.ppu.status) {
+            self.wait_for_status(wires, kept);
+        } else {
+            wires.stir();
+        }
         self.latch & kept
+    }
+
+    /// Reading `$2002` again gives the same until it can change. A program that waits for that can
+    /// pass the time at once, until just before.
+    fn wait_for_status(&self, wires: &mut Wires, kept: u8) {
+        wires.wake_at(self.ppu.still_until - STILL_DOTS * B::DOT);
+        for (i, at) in self.latched_at[..5].iter().enumerate() {
+            // This bit of the latch is seen until it fades.
+            if self.latch & kept & 1 << i != 0 {
+                let left = at + DECAY * u64::from(B::CYCLE) - wires.total();
+                wires.wake_at(wires.now.saturating_add(left as Clock));
+            }
+        }
     }
 
     fn write_oam(&mut self, wires: &mut Wires, data: u8) {
@@ -471,6 +584,15 @@ impl<B: Board> Machine<B> {
         }
         self.open_ppu_address(wires);
         self.set_latch(wires, data);
+        // The same value again changes nothing.
+        if B::KEYED && address < 0x3f00 && self.read_ppu_memory(address) != data {
+            let (names, banks) = self.board.places(address, address & 0x1000);
+            if address >= 0x2000 {
+                self.ppu.name_changed(names[0], address);
+            } else {
+                self.ppu.pattern_changed(banks[usize::from(address >> 10 & 3)]);
+            }
+        }
         match address {
             0x3f00.. => self.ppu.write_palette(address, data),
             0x2000.. => self.board.write_name(address, data),
@@ -951,6 +1073,13 @@ pub trait Nes: Send {
     fn save(&mut self) -> Vec<u8>;
     /// Goes on from a state. Nothing changes if it cannot be used, and it says why.
     fn load(&mut self, state: &[u8]) -> Result<(), String>;
+    /// As [`Nes::save`], into memory that is used again.
+    fn save_to(&mut self, buf: &mut Vec<u8>);
+    /// Goes on from a state that this console saved, and leaves it where it is. If it cannot be
+    /// used, the console is in no known state.
+    fn load_own(&mut self, state: &mut Vec<u8>) -> Result<(), String>;
+    /// Makes no picture and no sound. All that a program can see stays the same.
+    fn set_headless(&mut self, on: bool);
 }
 
 impl<B: Board> Nes for Console<B> {
@@ -1011,16 +1140,31 @@ impl<B: Board> Nes for Console<B> {
         if tags.contains(&DENDY) != (B::REGION == Region::Dendy) {
             return Err(ANOTHER_KIND.into());
         }
-        let mut loaded = self.clone();
-        let mut io = StateIo::load(state.to_vec());
-        loaded.state(&mut io);
-        match io.failed() {
-            Some(why) => Err(why.to_owned()),
-            None => {
-                *self = loaded;
-                Ok(())
-            }
+        // Only what is saved is changed by loading, so that can be put back.
+        let mut before = Vec::new();
+        self.save_to(&mut before);
+        let loaded = self.load_own(&mut state.to_vec());
+        if loaded.is_err() {
+            self.load_own(&mut before)?;
         }
+        loaded
+    }
+    fn save_to(&mut self, buf: &mut Vec<u8>) {
+        let mut io = StateIo::save_into(std::mem::take(buf));
+        self.state(&mut io);
+        *buf = io.into_bytes();
+    }
+    fn load_own(&mut self, state: &mut Vec<u8>) -> Result<(), String> {
+        let mut io = StateIo::load(std::mem::take(state));
+        self.state(&mut io);
+        self.machine.ppu.forget_lines();
+        let failed = io.failed().map(str::to_owned);
+        *state = io.into_bytes();
+        failed.map_or(Ok(()), Err)
+    }
+    fn set_headless(&mut self, on: bool) {
+        self.machine.ppu.headless = on;
+        self.machine.apu.sound.muted = on;
     }
 }
 
@@ -1282,6 +1426,12 @@ mod tests {
         let Console { cpu, machine } = &mut console;
         machine.ppu.begin_frame(&mut cpu.wires);
         cpu.wires.now = VBLANK_END + 1000 * CYCLE;
+        // The next time that line 12 rises can interrupt, so the PPU may not fall behind.
+        machine.ppu.mask = mask::RENDERING;
+        machine.ppu.ctrl = ctrl::BACKGROUND_TABLE;
+        for address in [0xc000, 0xc001, 0xe001] {
+            machine.board.write(&mut cpu.wires, address, 0);
+        }
         // A byte is wanted once in eight bits.
         for _ in 0..8 {
             let before = cpu.wires.now;

@@ -7,6 +7,7 @@
 use crate::cpu::Clock;
 use crate::region::Region;
 use forge_state::{StateIo, Stateful};
+use std::collections::VecDeque;
 
 /// Samples a second.
 pub const RATE: u32 = 48_000;
@@ -25,9 +26,13 @@ pub struct Timing {
     pub noise: [i64; 16],
 }
 
+/// How many units a sample takes on an NTSC console, and on the others.
+const NTSC_SAMPLE: i64 = 39_375;
+const PAL_SAMPLE: i64 = 709_379;
+
 static NTSC: Timing = Timing {
     units: 88,
-    sample: 39_375,
+    sample: NTSC_SAMPLE,
     cycle: 12 * 88,
     noise: [4, 8, 16, 32, 64, 96, 128, 160, 202, 254, 380, 508, 762, 1016, 2034, 4068],
 };
@@ -35,7 +40,7 @@ static NTSC: Timing = Timing {
 static DENDY: Timing = Timing { units: PAL.units, sample: PAL.sample, cycle: 15 * 1280, ..NTSC };
 static PAL: Timing = Timing {
     units: 1280,
-    sample: 709_379,
+    sample: PAL_SAMPLE,
     cycle: 16 * 1280,
     noise: [4, 7, 14, 30, 60, 88, 118, 148, 188, 236, 354, 472, 708, 944, 1890, 3778],
 };
@@ -313,6 +318,26 @@ impl Pulse {
         if self.active && high { self.envelope.volume() } else { 0 }
     }
 
+    /// When its level changes, if its timer runs from `start`. Each shape has one high part and
+    /// one low part in its eight steps.
+    fn edges(&self, start: i64) -> Edges {
+        if !self.active {
+            return Edges { at: i64::MAX, by: 0, parts: [0; 2] };
+        }
+        let shape = DUTY[usize::from(self.duty)];
+        let volume = i64::from(self.envelope.volume());
+        let [high, low] = [shape.count_ones(), shape.count_zeros()].map(i64::from);
+        // What is left of the part that it is in, with the step that it is in at bit 0.
+        let rest = shape.rotate_right(self.step.into());
+        let (left, by, parts) = if rest & 1 != 0 {
+            (rest.trailing_ones(), -volume, [low, high])
+        } else {
+            (rest.trailing_zeros(), volume, [high, low])
+        };
+        let at = start + self.timer + i64::from(left - 1) * self.period;
+        Edges { at, by, parts: parts.map(|steps| steps * self.period) }
+    }
+
     fn advance(&mut self, span: i64) {
         self.timer -= span;
         if self.timer <= 0 {
@@ -321,6 +346,16 @@ impl Pulse {
             self.timer += steps * self.period;
         }
     }
+}
+
+/// The changes of a pulse's level.
+struct Edges {
+    /// When the next one is.
+    at: i64,
+    /// What it adds to the level. The one after it takes that away.
+    by: i64,
+    /// How long it is from the next one to the one after it, and from that to the third.
+    parts: [i64; 2],
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -410,9 +445,79 @@ impl Noise {
 
     fn advance(&mut self, span: i64) {
         self.timer -= span;
-        while self.timer <= 0 {
-            self.bits = self.bits << 1 | (self.bits >> 14 ^ self.bits >> self.tap) & 1;
-            self.timer += self.period;
+        if self.timer <= 0 {
+            let steps = -self.timer / self.period + 1;
+            self.bits = shift_many(self.bits, self.tap.into(), steps);
+            self.timer += steps * self.period;
+        }
+    }
+}
+
+/// Shifts the noise's bits. A step adds the sum of bit 14 and of bit `tap`, so up to `tap + 1`
+/// steps need only bits that are there, and are made at once.
+///
+/// With `by` at 2, 4 and so on, it uses the same sum of bits that are so many times as far apart.
+/// As 1 and 1 is 0 here, squaring a rule of such a sum gives this one, so all that the first rule
+/// has made keeps to it too. It needs `15 * by` of these bits, and makes `by` times as many.
+#[inline(always)]
+fn shift(bits: u64, by: u32, tap: u32, steps: u32) -> u64 {
+    let new = bits >> (15 * by - steps) ^ bits >> ((tap + 1) * by - steps);
+    bits << steps | new & ((1 << steps) - 1)
+}
+
+/// The noise's bits after this many steps.
+fn shift_many(bits: u16, tap: u32, mut steps: i64) -> u16 {
+    let once = tap + 1;
+    let mut bits = u64::from(bits);
+    if steps >= 128 {
+        // Five times nine steps make the 60 bits that it takes to go four times as fast. Bit 15
+        // was not made by the rule.
+        bits &= 0x7fff;
+        for _ in 0..5 {
+            bits = shift(bits, 1, tap, 9);
+        }
+        steps -= 45;
+        while steps >= i64::from(4 * once) {
+            bits = shift(bits, 4, tap, 4 * once);
+            steps -= i64::from(4 * once);
+        }
+    }
+    while steps > 0 {
+        let part = steps.min(once.into());
+        bits = shift(bits, 1, tap, part as u32);
+        steps -= part;
+    }
+    bits as u16
+}
+
+/// The changes of the level, as what they add to the sums of samples. Each one is there as what
+/// is different from the sum before it, so a sound that does not change adds nothing.
+struct Changes<'a, const SAMPLE: i64>(&'a mut [i64]);
+
+impl<const SAMPLE: i64> Changes<'_, SAMPLE> {
+    /// What a steady level of 1 adds to a sample.
+    const WHOLE: i64 = 2 * SAMPLE * SAMPLE;
+
+    /// What a level of 1 adds, from this moment of a sample on, to that sample and to the next
+    /// one. All the samples after these get [`Self::WHOLE`].
+    ///
+    /// Each moment counts for the sample it is in and the one after it, less and less for the
+    /// first and more and more for the second.
+    fn from(done: i64) -> [i64; 2] {
+        [(SAMPLE - done) * (SAMPLE - done), Self::WHOLE - done * done]
+    }
+
+    /// From this moment on, the level is higher by this.
+    #[inline(always)]
+    fn add(&mut self, at: i64, by: i64) {
+        // As `u32`, this takes a multiplication and no division.
+        let sample = at as u32 / SAMPLE as u32;
+        let [first, second] = Self::from(at - i64::from(sample) * SAMPLE);
+        if let Some([a, b, c]) = self.0.get_mut(sample as usize..).and_then(|s| s.first_chunk_mut())
+        {
+            *a += by * first;
+            *b += by * (second - first);
+            *c += by * (Self::WHOLE - second);
         }
     }
 }
@@ -435,6 +540,13 @@ pub struct Sound {
     pulse_levels: [i64; 31],
     other_levels: [i64; 203],
     samples: Vec<i16>,
+    /// What [`Sound::play`] uses. It keeps nothing.
+    changes: Vec<i64>,
+    /// When the delta modulation channel has bits that are not played yet, and its level before
+    /// each of them. There are none between two frames.
+    bits: VecDeque<(Clock, u8)>,
+    /// Plays nothing. Nothing that a program can see depends on it.
+    pub muted: bool,
 }
 
 /// How far the console's sound has played. A cartridge's has to be as far, so that both end each
@@ -476,13 +588,16 @@ impl Sound {
             pulse_levels: std::array::from_fn(|i| level(i, 9552, 8128, 900)),
             other_levels,
             samples: Vec::with_capacity(1024),
+            changes: Vec::with_capacity(1024),
+            bits: VecDeque::new(),
+            muted: false,
         }
     }
 
     /// Presses the reset button. Only the register of the triangle's linear counter stays.
     pub fn reset(&mut self) {
         let control = self.triangle.control;
-        *self = Self::new(self.region);
+        *self = Self { muted: self.muted, ..Self::new(self.region) };
         self.triangle.control = control;
     }
 
@@ -549,55 +664,178 @@ impl Sound {
         }
     }
 
+    /// Keeps a bit of the delta modulation channel for when it plays next, with the level that is
+    /// heard before it. It says whether it did: else, this moment has to be played to now.
+    pub fn keep_bit(&mut self, at: Clock, level: u8) -> bool {
+        let keep = !self.muted && at > self.at;
+        if keep {
+            self.bits.push_back((at, level));
+        }
+        keep
+    }
+
+    /// When the last bit is that was kept, or zero. It has to play at least up to there.
+    pub fn last_bit(&self) -> Clock {
+        self.bits.back().map_or(0, |bit| bit.0)
+    }
+
     /// Plays up to this moment, with what does not change until then: whether each channel's
-    /// length is above zero, and the delta modulation channel's level.
+    /// length is above zero. `delta` is the delta modulation channel's level after all its bits.
     pub fn run_to(&mut self, at: Clock, on: [bool; 4], delta: u8) {
         if at <= self.at {
             return;
         }
-        let mut span = i64::from(at - self.at) * self.timing.units;
-        self.at = at;
+        if self.muted {
+            self.at = at;
+            return;
+        }
         for (pulse, on) in self.pulses.iter_mut().zip(on) {
             pulse.active = on && pulse.valid && pulse.envelope.volume() != 0;
         }
         self.triangle.gate = on[2] && self.triangle.linear != 0;
         self.noise.active = on[3] && self.noise.envelope.volume() != 0;
-        while span > 0 {
-            let part = span.min(self.timing.sample - self.done);
-            self.play(part, delta);
-            span -= part;
-            if self.done == self.timing.sample {
-                self.finish_sample();
+        // A frame is shorter than this, and so many units are fewer than `u32` can have.
+        while self.at < at {
+            let to = at.min(self.at.saturating_add(1_000_000));
+            match self.region {
+                Region::Ntsc => self.play::<NTSC_SAMPLE>(to, delta),
+                Region::Pal | Region::Dendy => self.play::<PAL_SAMPLE>(to, delta),
             }
         }
     }
 
-    fn play(&mut self, mut span: i64, delta: u8) {
-        while span > 0 {
-            let mut step = span;
-            for pulse in &self.pulses {
-                if pulse.active {
-                    step = step.min(pulse.timer);
-                }
+    /// Plays from one change of the level to the next, whatever samples are between them. All
+    /// times here are from the start of the sample that is being made.
+    fn play<const SAMPLE: i64>(&mut self, now: Clock, last: u8) {
+        let start = self.done;
+        let end = start + i64::from(now - self.at) * self.timing.units;
+        let samples = end / SAMPLE;
+        self.done = end - samples * SAMPLE;
+        let samples = samples as usize;
+
+        let mut changes = std::mem::take(&mut self.changes);
+        changes.clear();
+        changes.resize(samples + 3, 0);
+        // First as if the level stays as it is.
+        let before = self.level(self.bits.front().map_or(last, |bit| bit.1));
+        let [first, second] = Changes::<SAMPLE>::from(start);
+        let sums = [self.sum + before * first, self.next_sum + before * second];
+        changes[0] = sums[0];
+        changes[1] = sums[1] - sums[0];
+        changes[2] = before * Changes::<SAMPLE>::WHOLE - sums[1];
+        let mut to = Changes::<SAMPLE>(&mut changes);
+        // The mixer adds what it has for the pulses to what it has for the others.
+        self.play_pulses(&mut to, start, end);
+        self.play_others(&mut to, start, end, last);
+
+        let mut sum = 0;
+        let blocker = &mut self.blocker;
+        self.samples.extend(changes[..samples].iter().map(|change| {
+            sum += change;
+            blocker.apply(sum / Changes::<SAMPLE>::WHOLE).clamp(-32768, 32767) as i16
+        }));
+        // What is after the end was not played.
+        let after = self.level(self.bits.front().map_or(last, |bit| bit.1));
+        let [first, second] = Changes::<SAMPLE>::from(self.done);
+        sum += changes[samples];
+        self.sum = sum - after * first;
+        self.next_sum = sum + changes[samples + 1] - after * second;
+        self.changes = changes;
+        self.at = now;
+    }
+
+    fn play_pulses<const SAMPLE: i64>(
+        &mut self,
+        to: &mut Changes<'_, SAMPLE>,
+        start: i64,
+        end: i64,
+    ) {
+        let mut sum = i64::from(self.pulses[0].level() + self.pulses[1].level());
+        let mut level = self.pulse_levels[sum as usize];
+        let mut edges = self.pulses.each_ref().map(|pulse| pulse.edges(start));
+        loop {
+            let next = usize::from(edges[1].at < edges[0].at);
+            let edge = &mut edges[next];
+            if edge.at > end {
+                break;
             }
-            if self.triangle.gate && self.triangle.wave >= 2 {
-                step = step.min(self.triangle.timer);
-            }
-            if self.noise.active {
-                step = step.min(self.noise.timer);
-            }
-            // Each moment counts for the sample it is in and the one after it, less and less for
-            // the first and more and more for the second.
-            let level = self.level(delta);
-            let rise = step * (2 * self.done + step);
-            self.sum += level * (step * 2 * self.timing.sample - rise);
-            self.next_sum += level * rise;
-            self.done += step;
-            self.pulses.iter_mut().for_each(|pulse| pulse.advance(step));
-            self.triangle.advance(step);
-            self.noise.advance(step);
-            span -= step;
+            sum += edge.by;
+            let new = self.pulse_levels[sum as usize];
+            to.add(edge.at, new - level);
+            level = new;
+            edge.at += edge.parts[0];
+            edge.by = -edge.by;
+            edge.parts.swap(0, 1);
         }
+        self.pulses.iter_mut().for_each(|pulse| pulse.advance(end - start));
+    }
+
+    fn play_others<const SAMPLE: i64>(
+        &mut self,
+        to: &mut Changes<'_, SAMPLE>,
+        start: i64,
+        end: i64,
+        last: u8,
+    ) {
+        let (triangle, noise, kept) = (&mut self.triangle, &mut self.noise, &mut self.bits);
+        let (from, units) = (self.at, self.timing.units);
+        let next_bit = |kept: &VecDeque<(Clock, u8)>| {
+            kept.front().map_or((i64::MAX, last), |&(at, level)| {
+                (start + i64::from(at - from) * units, level)
+            })
+        };
+        let (mut bit_at, mut delta) = next_bit(kept);
+        let mut step_at = i64::MAX;
+        if triangle.gate && triangle.wave >= 2 {
+            step_at = start + triangle.timer;
+        }
+        // The noise stops at each change of its bit 14, and before it would need bits that are
+        // not there yet. Its timer runs until the next step.
+        let (mut noise_at, mut steps) = (i64::MAX, 0);
+        let mut shift_at = start + noise.timer;
+        let next = |bits: u16| {
+            let same = if bits & 0x4000 != 0 { !bits } else { bits } << 1;
+            same.leading_zeros().min(u32::from(noise.tap) + 1)
+        };
+        let volume = noise.envelope.volume();
+        if noise.active {
+            steps = next(noise.bits);
+            noise_at = shift_at + i64::from(steps - 1) * noise.period;
+        }
+        let (mut step, mut bits, period) = (triangle.step, noise.bits, triangle.period());
+        let (mut high, mut low) = (triangle.level(), noise.level());
+        let mix = |high: u8, low: u8, delta: u8| {
+            let sum = usize::from(high) * 3 + usize::from(low) * 2 + usize::from(delta);
+            self.other_levels[sum]
+        };
+        let mut level = mix(high, low, delta);
+        loop {
+            let at = step_at.min(noise_at).min(bit_at);
+            if at > end {
+                break;
+            }
+            if at == bit_at {
+                kept.pop_front();
+                (bit_at, delta) = next_bit(kept);
+            } else if at == step_at {
+                step = (step + 1) & 31;
+                high = if step < 16 { step } else { 31 - step };
+                step_at += period;
+            } else {
+                bits = shift(bits.into(), 1, noise.tap.into(), steps) as u16;
+                low = if bits & 0x4000 == 0 { volume } else { 0 };
+                shift_at = noise_at + noise.period;
+                steps = next(bits);
+                noise_at = shift_at + i64::from(steps - 1) * noise.period;
+            }
+            let new = mix(high, low, delta);
+            to.add(at, new - level);
+            level = new;
+        }
+        triangle.advance(end - start);
+        noise.bits = bits;
+        noise.timer = shift_at - start;
+        noise.advance(end - start);
     }
 
     fn level(&self, delta: u8) -> i64 {
@@ -606,13 +844,6 @@ impl Sound {
             + usize::from(self.noise.level()) * 2
             + usize::from(delta);
         self.pulse_levels[usize::from(pulses)] + self.other_levels[others]
-    }
-
-    fn finish_sample(&mut self) {
-        let level = self.sum / (2 * self.timing.sample * self.timing.sample);
-        self.sum = std::mem::take(&mut self.next_sum);
-        self.done = 0;
-        self.samples.push(self.blocker.apply(level).clamp(-32768, 32767) as i16);
     }
 }
 
@@ -745,6 +976,19 @@ mod tests {
         }
         assert!(whole.samples().len() > 600);
         assert_eq!(whole.samples(), parts.samples());
+    }
+
+    #[test]
+    fn many_of_the_noises_steps_are_the_same_as_one_after_the_other() {
+        for tap in [8, 13] {
+            for first in [1, 0x4000, 0x7fff, 0x8001, 0xabcd, 0] {
+                let mut one = first;
+                for steps in 0..700 {
+                    assert_eq!(shift_many(first, tap, steps), one, "{tap} {first:x} {steps}");
+                    one = one << 1 | (one >> 14 ^ one >> tap) & 1;
+                }
+            }
+        }
     }
 
     #[test]

@@ -86,6 +86,7 @@ impl<const LINES: bool> Tc0190<LINES> {
 
 impl<const LINES: bool> Mapper for Tc0190<LINES> {
     const WATCHES: bool = LINES;
+    const LINES: bool = LINES;
 
     fn power_on(&mut self, memory: &mut Memory) {
         memory.name_banks = VERTICAL;
@@ -129,6 +130,14 @@ impl<const LINES: bool> Mapper for Tc0190<LINES> {
         if LINES {
             self.lines.address_changed(wires, address, at);
         }
+    }
+    #[inline(always)]
+    fn rose_again(&mut self, wires: &Wires, at: Clock) {
+        self.lines.rose_again(wires, at);
+    }
+    #[inline(always)]
+    fn rises_left(&self) -> u32 {
+        self.lines.rises_left()
     }
     fn end_frame(&mut self, frame: Clock) {
         self.lines.end_frame(frame);
@@ -557,6 +566,9 @@ impl Mapper for Vrc7 {
             (0xf, true) => self.irq.acknowledge(wires),
             _ => {}
         }
+    }
+    fn interrupts_from(&self, cycle: Clock) -> Clock {
+        self.irq.interrupts_from(cycle)
     }
     fn count_cycles(&mut self, wires: &mut Wires) {
         self.irq.run(wires);

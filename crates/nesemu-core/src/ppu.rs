@@ -115,7 +115,7 @@ enum Phase {
 }
 
 /// One of the eight units that draw a sprite. It counts down to the sprite's first dot.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Unit {
     counter: u8,
     /// How many dots were drawn: 8 when there is nothing to draw.
@@ -126,6 +126,52 @@ struct Unit {
     zero: u8,
     palette: u8,
     pixels: [u8; 8],
+}
+
+/// What a line was drawn from, all but what has a [`Changed`] of its own.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Key {
+    /// The address, the fine scroll and the name tables.
+    scroll: [u8; 5],
+    /// The masks, and which pattern table the background has.
+    shown: [u8; 5],
+    /// The two tiles that were fetched before it.
+    tiles: [u8; 16],
+    banks: [u32; 4],
+}
+
+/// A line of the picture, and what it came from. If that is still the same, so is the line.
+#[derive(Clone, Copy, Debug, Default)]
+struct Kept {
+    /// The frame that it was drawn in, or found to be the same.
+    frame: u64,
+    /// When it was drawn, as [`Changed`] counts.
+    at: u64,
+    key: Key,
+    active: usize,
+    units: [Unit; 8],
+    /// Whether sprite 0 was over the background.
+    hit: bool,
+}
+
+/// When memory that lines are drawn from last changed. Time is the number of changes.
+#[derive(Clone, Debug)]
+struct Changed {
+    now: u64,
+    /// For each row of tiles in each name table.
+    rows: [[u64; 32]; 4],
+    /// For each KiB of patterns. Some share one.
+    patterns: [u64; 32],
+    colors: u64,
+}
+
+/// The lines of the last frame. None of this is saved, and a state that is loaded ends it.
+#[derive(Clone, Debug)]
+struct Lines {
+    /// The frame's number, to know which lines are from the one before.
+    frame: u64,
+    kept: [Kept; HEIGHT],
+    changed: Changed,
 }
 
 /// The base's value for "OAM is not corrupted".
@@ -270,6 +316,11 @@ pub struct Ppu {
     pub scroll: Scroll,
     /// The bus to pattern memory and name tables.
     pub bus: MemoryBus,
+    /// Until when sprites may be fetched in ways that their tiles do not show, as something was
+    /// written while the PPU drew. It is only for what is worked out ahead, and not saved.
+    pub careful_until: Clock,
+    /// What [`Ppu::find_still`] found, or 0 when that has to be done again. It is not saved.
+    pub still_until: Clock,
     /// The byte of OAM that the chip has in hand, which `$2004` returns while it draws.
     pub oam_data: u8,
     /// The sprites: 64 of four bytes.
@@ -301,6 +352,9 @@ pub struct Ppu {
     /// The palette as it is shown.
     colors: [u16; 32],
     target: usize,
+    /// Makes no picture, but all that a program can see.
+    pub headless: bool,
+    lines: Box<Lines>,
 }
 
 impl Default for Ppu {
@@ -319,6 +373,8 @@ impl Ppu {
             oam_address: 0,
             scroll: Scroll::default(),
             bus: MemoryBus::default(),
+            careful_until: 0,
+            still_until: 0,
             oam_data: 0,
             oam: Box::new([0xff; 256]),
             second_oam: [0xff; 32],
@@ -355,6 +411,12 @@ impl Ppu {
             sprite_height: 8,
             colors: [0; 32],
             target: 0,
+            headless: false,
+            lines: Box::new(Lines {
+                frame: 2,
+                kept: [Kept::default(); HEIGHT],
+                changed: Changed { now: 0, rows: [[0; 32]; 4], patterns: [0; 32], colors: 0 },
+            }),
         };
         ppu.update_colors(ppu.mask);
         ppu
@@ -376,6 +438,7 @@ impl Ppu {
         self.palette = old.palette;
         self.odd = old.odd;
         self.picture = old.picture;
+        self.headless = old.headless;
         self.listens_at = NEVER;
         self.update_colors(self.mask);
     }
@@ -422,6 +485,9 @@ impl Ppu {
         // Only an NTSC console has odd frames.
         self.odd = region == Region::Ntsc && !self.odd;
         self.target = 0;
+        self.lines.frame += 1;
+        self.careful_until = 0;
+        self.still_until = 0;
         let boot = BOOT_FRAME * wires.dot;
         let (at, frame) =
             if self.dot == PRE { (region.vblank_end(), region.frame()) } else { (boot, boot) };
@@ -447,6 +513,105 @@ impl Ppu {
         }
     }
 
+    /// Until when `$2002` stays as it is, if nothing is written until then and it is not read. It
+    /// can be too early, and never too late. It does not depend on what the board has.
+    ///
+    /// Sprite 0 can only be hit in the lines after those that find it, and not before its place in
+    /// them. Too many sprites are only found in a line that has at least 8, from dot 64 on.
+    pub fn find_still<B: Board>(&self, frame: Clock) -> Clock {
+        let now = self.position::<B>();
+        // The line before the first clears it, and can make the frame shorter.
+        if self.dot >= PRE
+            || !(0..VBLANK).contains(&self.line)
+            || now < self.careful_until
+            || self.oam_address != 0
+            || self.sprites.corrupt != NOT_CORRUPT
+        {
+            return now;
+        }
+        // At the frame's end comes vertical blanking, which the last instructions can see.
+        let mut until = frame.saturating_sub(16 * B::DOT);
+        if self.mask & mask::RENDERING == 0 {
+            return until;
+        }
+        let line = self.line as Clock;
+        let start = |n: Clock| (self.line_start + (n - line) * LINE) * B::DOT;
+        if self.status & status::SPRITE_0 == 0 {
+            let units = &self.sprites.units[..self.sprites.active.min(8)];
+            if units.iter().any(|unit| unit.zero != 0 && unit.shift < 8) {
+                return now;
+            }
+            if self.sprites.zero_in_line {
+                until = until.min(start(line + 1));
+            }
+            let [y, _, _, x] = [0, 1, 2, 3].map(|i| Clock::from(self.oam[i]));
+            if line < y + self.sprite_height {
+                until = until.min(start(line.max(y) + 1) + x * B::DOT);
+            }
+        }
+        if self.status & status::OVERFLOW == 0 {
+            let mut more = [0i8; HEIGHT + 1];
+            for sprite in self.oam.as_chunks::<4>().0 {
+                let y = usize::from(sprite[0]);
+                if y < HEIGHT {
+                    more[y] += 1;
+                    more[(y + self.sprite_height as usize).min(HEIGHT)] -= 1;
+                }
+            }
+            let from = if self.dot <= 256 { line } else { line + 1 };
+            let mut found = 0;
+            for (n, more) in (0..).zip(&more[..HEIGHT]) {
+                found += more;
+                if n >= from && found >= 8 {
+                    until = until.min(start(n) + 64 * B::DOT);
+                    break;
+                }
+            }
+        }
+        until
+    }
+
+    /// Until when address line 12 cannot rise and count as often as this, if nothing is written
+    /// until then. It can be too early, and never too late: it is for boards with
+    /// [`Board::LINES`], which do not count a rise within 16 dots of the one before.
+    ///
+    /// The background's 32 tiles and the 2 that are fetched ahead are 8 dots apart, as are the 8
+    /// sprites from dot 260. So of those that are in the upper table, only the first can count,
+    /// and sprites only count more often, at most 4 times, when some are in each table.
+    pub fn quiet_until<B: Board>(&self, rises: u32) -> Clock {
+        let drawing = self.mask & mask::RENDERING != 0 && self.count != NEVER;
+        if rises == u32::MAX || !drawing || self.dot >= VBLANK_0 {
+            return NEVER;
+        }
+        let dot = if self.dot >= PRE { self.dot - PRE } else { self.dot };
+        let start = self.line_start + self.dot - dot;
+        let background = self.ctrl & ctrl::BACKGROUND_TABLE != 0;
+        let upper = self.ctrl & ctrl::SPRITE_TABLE != 0;
+        let tall = self.ctrl & ctrl::TALL != 0;
+        let odd = |sprites: &[u8]| sprites.as_chunks::<4>().0.iter().all(|s| s[1] & 1 != 0);
+        // Tall sprites choose their own table, and those that are not there have the upper one.
+        let mixed = tall
+            && (self.oam_address & 3 != 0
+                || self.position::<B>() < self.careful_until
+                || !odd(&self.oam[..])
+                || !odd(&self.second_oam[..]));
+        // How many can count in each line after this one, and after how many more in this one;
+        // and at which dot the first of a line can be.
+        let (each, extra, first) = match (background, upper || tall) {
+            (false, false) => return NEVER,
+            (false, true) => (if mixed { 4 } else { 1 }, 0, 260),
+            (true, false) => (1, 1, 324),
+            (true, true) => (6, 0, 0),
+        };
+        let rises = rises.max(1);
+        if rises <= each + extra && (extra != 0 || dot >= first) {
+            return self.position::<B>();
+        }
+        // The line before the first is a dot shorter in some frames.
+        let lines = (rises - 1 - extra) / each;
+        (start + lines * (LINE - 1) + first) * B::DOT
+    }
+
     /// Whether a frame's work is done, so that nothing is left to catch up with.
     pub fn is_done(&self) -> bool {
         self.count == NEVER
@@ -454,15 +619,53 @@ impl Ppu {
 
     /// The palette as it is shown with this `$2001`, which can be one that is still to come.
     pub fn update_colors(&mut self, with: u8) {
+        let before = self.colors;
         for i in 0..32 {
             self.colors[i] = shown(self.palette[i], with);
         }
+        if self.colors != before {
+            self.colors_changed();
+        }
+    }
+
+    fn colors_changed(&mut self) {
+        let changed = &mut self.lines.changed;
+        changed.now += 1;
+        changed.colors = changed.now;
+    }
+
+    /// A byte of this name table changes.
+    pub fn name_changed(&mut self, table: u8, address: u16) {
+        let changed = &mut self.lines.changed;
+        changed.now += 1;
+        let rows = &mut changed.rows[usize::from(table & 3)];
+        let at = usize::from(address & 0x3ff);
+        rows[at >> 5] = changed.now;
+        // Each row of attributes is for four rows of tiles.
+        if at >= 0x3c0 {
+            rows[(at >> 3 & 7) * 4..][..4].fill(changed.now);
+        }
+    }
+
+    /// A byte of this KiB of patterns changes.
+    pub fn pattern_changed(&mut self, bank: u32) {
+        let changed = &mut self.lines.changed;
+        changed.now += 1;
+        changed.patterns[bank as usize & 31] = changed.now;
+    }
+
+    /// All that lines are drawn from can have changed, as a state was loaded.
+    pub fn forget_lines(&mut self) {
+        self.lines.frame += 2;
     }
 
     /// Writes the palette. The first colour of each sprite palette is the background's.
     pub fn write_palette(&mut self, address: u16, data: u8) {
         let i = usize::from(address & 0x1f);
         let color = shown(data, self.mask);
+        if self.colors[i] != color || i & 3 == 0 && self.colors[i ^ 0x10] != color {
+            self.colors_changed();
+        }
         self.palette[i] = data;
         self.colors[i] = color;
         if i & 3 == 0 {
@@ -817,7 +1020,64 @@ impl Ppu {
     #[inline(never)]
     fn run<B: Board>(&mut self, wires: &mut Wires, board: &mut B) {
         let rendering = self.mask & mask::RENDERING != 0;
+        // The sprites in each line. Nothing changes OAM while the PPU catches up.
+        let mut rows = [0u64; HEIGHT];
+        let mut sorted = false;
         loop {
+            let fast = (!B::WATCHES || B::LINES) && !B::SEES_PPU && rendering && self.dot == 0;
+            if fast && self.can_draw_line() {
+                if !sorted {
+                    sorted = true;
+                    self.sort_sprites(&mut rows);
+                }
+                let whole = self.count >= LINE && self.line < VBLANK - 1;
+                // In the tests, and with `shadow`, each line that is drawn at once is drawn dot by dot too.
+                #[cfg(any(test, feature = "shadow"))]
+                let shadow = {
+                    let (mut ppu, mut board, mut wires) =
+                        (self.clone(), board.clone(), wires.clone());
+                    while ppu.dot < 256 {
+                        ppu.step_visible(&mut wires, &mut board);
+                    }
+                    if whole {
+                        while !matches!(ppu.step_on(&mut wires, &mut board), Next::Line(_)) {}
+                        ppu.dot = 0;
+                    }
+                    (ppu, board, wires.irq_at)
+                };
+                if B::LINES {
+                    self.rise_for_tiles(wires, board);
+                }
+                self.draw_line(board, rows[self.line as usize]);
+                if whole {
+                    self.finish_line(wires, board);
+                }
+                #[cfg(any(test, feature = "shadow"))]
+                {
+                    let (ppu, mut other, irq_at) = shadow;
+                    self.compare(ppu);
+                    if B::LINES {
+                        let saved = |board: &mut B| {
+                            let mut io = StateIo::save();
+                            board.state(&mut io);
+                            io.into_bytes()
+                        };
+                        assert!(saved(board) == saved(&mut other), "board, line {}", self.line);
+                        assert_eq!(wires.irq_at, irq_at, "interrupt, line {}", self.line);
+                    }
+                }
+                if whole {
+                    self.line_start = self.line_start.wrapping_add(LINE);
+                    if self.count <= LINE {
+                        break;
+                    }
+                    self.count -= LINE;
+                    continue;
+                }
+                if self.count <= self.dot {
+                    break;
+                }
+            }
             let next = match self.dot {
                 VBLANK_0.. => self.step_vblank(wires),
                 _ if rendering => self.step_on(wires, board),
@@ -849,6 +1109,405 @@ impl Ppu {
             }
         }
         self.count = self.position::<B>();
+    }
+
+    /// Whether the 256 dots from here can be drawn at once: nothing stops in them, and they
+    /// start as a line does when drawing was on.
+    #[inline(always)]
+    fn can_draw_line(&self) -> bool {
+        self.count >= 256
+            && (0..VBLANK).contains(&self.line)
+            && self.tiles.index == 8
+            && self.sprites.phase == Phase::Idle
+            && self.sprites.corrupt == NOT_CORRUPT
+            && self.target + WIDTH <= WIDTH * HEIGHT
+    }
+
+    /// Compares all that is saved, and the picture.
+    #[cfg(any(test, feature = "shadow"))]
+    fn compare(&mut self, mut other: Self) {
+        let bytes = |ppu: &mut Self| {
+            let mut io = StateIo::save();
+            io.io(ppu);
+            io.into_bytes()
+        };
+        assert_eq!((self.dot, self.count, self.target), (other.dot, other.count, other.target));
+        let at = self.target - WIDTH;
+        assert!(
+            self.headless || self.picture[at..][..WIDTH] == other.picture[at..][..WIDTH],
+            "picture, line {}",
+            self.line
+        );
+        assert!(
+            bytes(self) == bytes(&mut other),
+            "line {}\n{:?}\n{:?}\n{:?}\n{:?}",
+            self.line,
+            self.tiles,
+            other.tiles,
+            self.sprites,
+            other.sprites
+        );
+    }
+
+    /// Address line 12 rises at this dot of the line, after it was low.
+    #[inline(always)]
+    fn rise<B: Board>(&self, wires: &mut Wires, board: &mut B, dot: Clock) {
+        let at = (self.line_start + dot) * B::DOT;
+        board.address_changed(wires, 0, at);
+        board.address_changed(wires, 0x1000, at);
+    }
+
+    /// What the board sees of address line 12 while the 256 dots of a line are drawn. Each rise
+    /// is 8 dots after the one before, so all but the first can only put off when the next one
+    /// counts, and the last of them decides that.
+    #[inline(always)]
+    fn rise_for_tiles<B: Board>(&self, wires: &mut Wires, board: &mut B) {
+        board.address_changed(wires, 0, 0);
+        if self.ctrl & ctrl::BACKGROUND_TABLE != 0 {
+            self.rise(wires, board, 4);
+            board.rose_again(wires, (self.line_start + 252) * B::DOT);
+        }
+    }
+
+    /// Draws the 256 dots of a line, and leaves all as [`Ppu::step_visible`] does.
+    fn draw_line<B: Board>(&mut self, board: &mut B, sprites: u64) {
+        // Without a picture, only sprite 0 needs the background. All that is left of it at the
+        // line's end are the last three tiles.
+        let hit = self.status & status::SPRITE_0 == 0
+            && self.sprites.units[..self.sprites.active.min(8)]
+                .iter()
+                .any(|unit| unit.zero != 0 && unit.shift < 8);
+        let mut skip = if self.headless && B::STEADY && !hit { 29 } else { 0 };
+        // The background, from the tile that is on the left to the one that is last drawn.
+        let mut line = [0u8; 272];
+        line[..8].copy_from_slice(&self.tiles.pixels[..8]);
+        self.load_tile(8);
+        line[8..16].copy_from_slice(&self.tiles.pixels[8..]);
+        let table = u16::from(self.ctrl & ctrl::BACKGROUND_TABLE) << 8;
+        // A line that is the same as in the frame before is there already.
+        let mut keep = None;
+        if B::KEYED && !self.headless && self.target.is_multiple_of(WIDTH) {
+            match self.find_line(board, line[..16].try_into().expect("two tiles"), table) {
+                Some(hit) => {
+                    skip = 29;
+                    if hit {
+                        self.status |= status::SPRITE_0;
+                    }
+                }
+                None => keep = Some(self.target / WIDTH),
+            }
+        }
+        let mut v = self.scroll;
+        let (mut planes, mut attribute) = ([0; 2], 0);
+        if skip != 0 {
+            let x = (v.address & 0x1f) + skip as u16;
+            v.address = (v.address & !0x1f ^ (x & 0x20) << 5) | x & 0x1f;
+        }
+        // Without side effects, where things are is worked out once.
+        let fine = usize::from(v.address >> 12);
+        if B::STEADY {
+            let a = v.address;
+            let row = usize::from(a & 0x3e0);
+            let (shift, side) = (a >> 4 & 4, usize::from(0x3c0 | a >> 4 & 0x38));
+            let tables = [a, a ^ 0x400].map(|a| board.name_table(0x2000 | a & 0x0c00));
+            let banks = [0, 1, 2, 3].map(|i| board.pattern_bank(table | i << 10));
+            let mut x = usize::from(a & 0x1f);
+            let mut which = 0;
+            for out in &mut line[16..].as_chunks_mut::<8>().0[skip..] {
+                let names = tables[which];
+                let name = usize::from(names[row | x]);
+                attribute = names[side | x >> 2] >> (x as u16 & 2 | shift);
+                let bank = banks[name >> 6];
+                let at = (name & 0x3f) << 4 | fine;
+                planes = [bank[at], bank[at | 8]];
+                let [low, high] = planes.map(spread);
+                let palette = u64::from(attribute & 3) << 2;
+                *out = ((low | (high << 1)) | ((low | high) * palette)).to_le_bytes();
+                self.bus.pattern = (name as u16) << 4 | fine as u16 | table;
+                x += 1;
+                which ^= x >> 5;
+                x &= 0x1f;
+            }
+            v.address = a & !0x041f | (a ^ (which as u16) << 10) & 0x0400 | x as u16;
+        }
+        for out in &mut line[16..].as_chunks_mut::<8>().0[if B::STEADY { 32 } else { skip }..] {
+            let a = v.address;
+            self.bus.pattern = u16::from(board.name(0x2000 | a & 0x0fff)) << 4 | a >> 12 | table;
+            attribute = board.name(0x23c0 | a & 0x0c00 | a >> 4 & 0x38 | a >> 2 & 7)
+                >> (a & 2 | a >> 4 & 4);
+            planes = [
+                board.pattern(self.bus.pattern & 0x1fff),
+                board.pattern((self.bus.pattern | 8) & 0x1fff),
+            ];
+            let [low, high] = planes.map(spread);
+            let palette = u64::from(attribute & 3) << 2;
+            *out = ((low | (high << 1)) | ((low | high) * palette)).to_le_bytes();
+            v.next_x();
+        }
+        self.scroll.address = v.address;
+        self.scroll.next_y();
+        self.bus.address = self.bus.pattern | 8;
+        self.bus.latch = self.bus.address as u8;
+        self.bus.data = planes[1];
+        self.tiles.attribute = attribute;
+        self.tiles.fetched = true;
+        self.tiles.pattern =
+            [planes[0] >> 1 & 0x55 | planes[1] & 0xaa, planes[0] & 0x55 | planes[1] << 1 & 0xaa];
+        // What is left in the ring: the two tiles that were loaded last.
+        self.tiles.pixels[8..].copy_from_slice(&line[248..256]);
+        self.tiles.pixels[..8].copy_from_slice(&line[256..264]);
+
+        if skip != 0 {
+            for unit in &mut self.sprites.units[..self.sprites.active.min(8)] {
+                let x = usize::from(std::mem::take(&mut unit.counter));
+                unit.shift += (8 - usize::from(unit.shift)).min(WIDTH - x) as u8;
+            }
+            self.background_mask = self.background_show[0];
+            self.sprite_mask = self.sprite_show[0];
+            self.target += WIDTH;
+            self.evaluate_line(sprites);
+            self.dot = 256;
+            return;
+        }
+        let mut pixels = [0u8; WIDTH];
+        pixels.copy_from_slice(&line[usize::from(self.scroll.fine_x & 7)..][..WIDTH]);
+        pixels[..8].iter_mut().for_each(|p| *p &= self.background_mask);
+        if self.background_show[0] == 0 {
+            pixels[8..].fill(0);
+        }
+        let hit = self.draw_sprites(&mut pixels);
+        if let Some(y) = keep {
+            self.lines.kept[y].hit = hit;
+        }
+        self.background_mask = self.background_show[0];
+        self.sprite_mask = self.sprite_show[0];
+        if !self.headless {
+            let picture = &mut self.picture[self.target..][..WIDTH];
+            for (out, pixel) in picture.iter_mut().zip(pixels) {
+                *out = self.colors[usize::from(pixel & 0x1f)];
+            }
+        }
+        self.target += WIDTH;
+        self.evaluate_line(sprites);
+        self.dot = 256;
+    }
+
+    /// If this line is as it was in the frame before, says whether sprite 0 was hit in it. If not,
+    /// notes what it is now drawn from. A line that was drawn dot by dot in between is not known.
+    #[inline(always)]
+    fn find_line<B: Board>(&mut self, board: &B, tiles: [u8; 16], table: u16) -> Option<bool> {
+        let a = self.scroll.address;
+        let (names, banks) = board.places(a, table);
+        let [low, high] = a.to_le_bytes();
+        let key = Key {
+            scroll: [low, high, self.scroll.fine_x, names[0], names[1]],
+            shown: [
+                self.background_mask,
+                self.background_show[0],
+                self.sprite_mask,
+                self.sprite_show[0],
+                (table >> 8) as u8,
+            ],
+            tiles,
+            banks,
+        };
+        let active = self.sprites.active.min(8);
+        let units = &self.sprites.units[..active];
+        let Lines { frame, kept, changed } = &mut *self.lines;
+        let kept = &mut kept[self.target / WIDTH];
+        let row = usize::from(a >> 5 & 31);
+        let same = kept.frame + 1 == *frame
+            && kept.key == key
+            && changed.colors <= kept.at
+            && names.iter().all(|&t| changed.rows[usize::from(t & 3)][row] <= kept.at)
+            && banks.iter().all(|&b| changed.patterns[b as usize & 31] <= kept.at)
+            && kept.active == active
+            && kept.units[..active] == *units;
+        kept.frame = *frame;
+        if same {
+            return Some(kept.hit);
+        }
+        kept.at = changed.now;
+        kept.key = key;
+        kept.active = active;
+        kept.units[..active].copy_from_slice(units);
+        None
+    }
+
+    /// Draws the line's sprites over its background, and moves their units on.
+    #[inline(always)]
+    fn draw_sprites(&mut self, pixels: &mut [u8; WIDTH]) -> bool {
+        const BEHIND: u8 = 0x20;
+        const ZERO: u8 = 0x40;
+        let active = self.sprites.active.min(8);
+        let mut over = [0u8; WIDTH + 8];
+        let mut touched = 0u64;
+        // The first unit that has a dot there wins, so it comes last here.
+        for unit in self.sprites.units[..active].iter_mut().rev() {
+            let x = usize::from(unit.counter);
+            unit.counter = 0;
+            if unit.shift >= 8 {
+                continue;
+            }
+            touched |= 3 << (x >> 3);
+            let flags = if unit.behind != 0 { BEHIND } else { 0 };
+            let flags = flags | if unit.zero != 0 { ZERO } else { 0 } | unit.palette;
+            let from = usize::from(unit.shift);
+            for (i, &pixel) in unit.pixels[from..].iter().enumerate() {
+                let mask = if x + i < 8 { self.sprite_mask } else { self.sprite_show[0] };
+                if pixel & mask != 0 {
+                    over[x + i] = flags + pixel;
+                }
+            }
+            unit.shift += (8 - from).min(WIDTH - x) as u8;
+        }
+        if touched == 0 {
+            return false;
+        }
+        let mut hit = 0;
+        let groups = pixels.as_chunks_mut::<8>().0.iter_mut().zip(over.as_chunks::<8>().0);
+        for (at, (group, sprites)) in groups.enumerate() {
+            if touched >> at & 1 == 0 {
+                continue;
+            }
+            for (i, (pixel, &sprite)) in group.iter_mut().zip(sprites).enumerate() {
+                let solid = *pixel & 3 != 0;
+                if solid && (at, i) != (31, 7) {
+                    hit |= sprite;
+                }
+                if sprite != 0 && !(solid && sprite & BEHIND != 0) {
+                    *pixel = sprite & 0x1f;
+                }
+            }
+        }
+        if hit & ZERO != 0 {
+            self.status |= status::SPRITE_0;
+        }
+        hit & ZERO != 0
+    }
+
+    /// Finds which sprites each line finds, one bit for each.
+    #[inline(never)]
+    fn sort_sprites(&self, rows: &mut [u64; HEIGHT]) {
+        for (i, sprite) in self.oam.as_chunks::<4>().0.iter().enumerate() {
+            let y = usize::from(sprite[0]);
+            let end = (y + self.sprite_height as usize).min(HEIGHT);
+            for row in rows.get_mut(y..end).unwrap_or_default() {
+                *row |= 1 << i;
+            }
+        }
+    }
+
+    /// Does dots 256 to 340 of a line that is drawn, when the next one is drawn too.
+    fn finish_line<B: Board>(&mut self, wires: &mut Wires, board: &mut B) {
+        board.sprites_start(wires);
+        self.scroll.reset_x();
+        for slot in 0..8 {
+            let at = slot * 4;
+            let sprite = [0, 1, 2, 3].map(|i| self.second_oam[at + i]);
+            if B::LINES {
+                board.address_changed(wires, 0, 0);
+                let address = if at < self.sprites.used {
+                    self.sprite_address::<B>(sprite)
+                } else {
+                    self.no_sprite_address()
+                };
+                if address & 0x1000 != 0 {
+                    self.rise(wires, board, 260 + 8 * slot as Clock);
+                }
+            }
+            let planes = (at < self.sprites.used).then(|| {
+                let address = self.sprite_address::<B>(sprite) & 0x1fff;
+                [board.pattern(address), board.pattern(address | 8)]
+            });
+            self.load_unit(slot, planes, sprite);
+        }
+        board.sprites_end(wires);
+        let units = &self.sprites.units;
+        while let Some(last) = self.sprites.active.checked_sub(1)
+            && units[last & 7].shift == 8
+            && units[last & 7].counter == 0
+        {
+            self.sprites.active = last;
+        }
+        self.oam_data = self.second_oam[0];
+        self.sprites.write = 0;
+        self.sprites.index = 0;
+        self.sprites.phase = Phase::Idle;
+        self.oam_address = 0;
+        if B::LINES {
+            if self.ctrl & ctrl::BACKGROUND_TABLE != 0 {
+                self.rise(wires, board, 324);
+                self.rise(wires, board, 332);
+            }
+            board.address_changed(wires, 0, 0);
+        }
+        for first in [true, false] {
+            self.bus.address = 0x2000 | self.scroll.address & 0x0fff;
+            self.bus.latch = self.bus.address as u8;
+            self.fetch_name(board);
+            let v = self.scroll.address;
+            self.bus.address = 0x23c0 | v & 0x0c00 | v >> 4 & 0x38 | v >> 2 & 7;
+            self.bus.latch = self.bus.address as u8;
+            self.fetch_attribute(board);
+            self.bus.address = self.bus.pattern;
+            self.bus.latch = self.bus.address as u8;
+            self.fetch_background_0(board);
+            self.bus.address = self.bus.pattern | 8;
+            self.bus.latch = self.bus.address as u8;
+            self.fetch_background_1(board);
+            self.scroll.next_x();
+            if first {
+                self.load_tile(0);
+            }
+        }
+        self.bus.address = 0x2000 | self.scroll.address & 0x0fff;
+        self.bus.latch = self.bus.address as u8;
+        self.background_mask = self.background_show[1];
+        self.sprite_mask = self.sprite_show[1];
+        self.reset_second();
+        self.line += 1;
+        self.dot = 0;
+    }
+
+    /// Looks for the next line's sprites, as dots 0 to 255 do.
+    #[inline(always)]
+    fn evaluate_line(&mut self, sprites: u64) {
+        self.second_oam = [0xff; 32];
+        self.reset_second();
+        self.sprites.address = self.oam_address;
+        self.sprites.phase = Phase::Y;
+        self.sprites.used = 0;
+        self.sprites.zero_in_line = false;
+        if self.oam_address != 0 || sprites.count_ones() >= 8 {
+            for _ in 0..96 {
+                self.oam_data = self.oam[usize::from(self.sprites.address)];
+                self.evaluate();
+            }
+        } else {
+            // All 64 are looked at, and none is too many: one step for each, and three more for
+            // each that is in the line. The rest of the 96 only move the address.
+            let mut left = sprites;
+            let mut write = 0;
+            while left != 0 {
+                let at = left.trailing_zeros() as usize * 4;
+                self.second_oam[write..][..4].copy_from_slice(&self.oam[at..][..4]);
+                write += 4;
+                left &= left - 1;
+            }
+            if sprites >> 63 == 0 {
+                self.second_oam[write] = self.oam[252];
+            }
+            let s = &mut self.sprites;
+            s.zero_in_line = sprites & 1 != 0;
+            s.index = 64;
+            s.write = write;
+            s.used = write;
+            s.phase = Phase::Done;
+            s.address = ((32 - 3 * (write as u32 / 4)) * 4) as u8;
+            self.read_second();
+        }
+        self.reset_second();
     }
 
     /// The start of vertical blanking, and the end of the first frame after power-on.
@@ -1209,6 +1868,12 @@ impl Ppu {
         }
         Next::Dot
     }
+}
+
+/// A bit of the byte in each of eight bytes, from the leftmost dot on.
+#[inline(always)]
+fn spread(plane: u8) -> u64 {
+    (u64::from(plane).wrapping_mul(0x8040_2010_0804_0201) >> 7) & 0x0101_0101_0101_0101
 }
 
 /// A colour of the palette as it is shown.

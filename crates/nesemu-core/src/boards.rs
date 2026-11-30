@@ -233,6 +233,8 @@ impl Memory {
 pub trait Mapper: Clone + Send + 'static {
     /// Whether the board has to see each address of the PPU as soon as it is there.
     const WATCHES: bool = false;
+    /// See [`Board::LINES`].
+    const LINES: bool = false;
     /// Whether the board counts the processor's cycles.
     const COUNTS: bool = false;
     /// Whether the board has any of what is asked at each read, and so needs code of its own:
@@ -270,10 +272,22 @@ pub trait Mapper: Clone + Send + 'static {
     /// See [`Board::address_changed`].
     #[inline(always)]
     fn address_changed(&mut self, _: &mut Memory, _: &mut Wires, _address: u16, _at: Clock) {}
+    /// See [`Board::rose_again`].
+    #[inline(always)]
+    fn rose_again(&mut self, _wires: &Wires, _at: Clock) {}
+    /// See [`Board::rises_left`].
+    #[inline(always)]
+    fn rises_left(&self) -> u32 {
+        0
+    }
     /// See [`Board::add_sound`].
     fn add_sound(&mut self, _now: Clock, _samples: &mut [i16]) {}
     /// See [`Board::count_cycles`].
     fn count_cycles(&mut self, _wires: &mut Wires) {}
+    /// See [`Board::interrupts_from`].
+    fn interrupts_from(&self, _cycle: Clock) -> Clock {
+        0
+    }
     /// See [`Board::end_frame`].
     fn end_frame(&mut self, _frame: Clock) {}
     /// See [`Board::reset`]. Time has started again.
@@ -307,12 +321,26 @@ impl<M: Mapper> Banked<M> {
 impl<M: Mapper> Board for Banked<M> {
     const WATCHES: bool = M::WATCHES;
     const COUNTS: bool = M::COUNTS;
+    const LINES: bool = M::LINES;
+    const STEADY: bool = !M::READS && (!M::WATCHES || M::LINES);
+    const TIMED: bool = M::COUNTS;
+    const KEYED: bool = Self::STEADY;
+    const PLAIN: bool = Self::STEADY;
 
     #[inline(always)]
     fn program(&mut self, address: u16) -> u8 {
         self.mapper.program_read(&mut self.memory, address);
         let bank = self.memory.program_banks[usize::from(address >> 13 & 3)];
         self.memory.program[bank + usize::from(address & 0x1fff)]
+    }
+    #[inline(always)]
+    fn program_ahead(&self, address: u16) -> Option<&[u8; 4]> {
+        let at = usize::from(address & 0x1fff);
+        if at > 0x2000 - 4 {
+            return None;
+        }
+        let bank = self.memory.program_banks[usize::from(address >> 13 & 3)];
+        self.memory.program.get(bank + at..)?.first_chunk()
     }
     fn read(&mut self, wires: &mut Wires, address: u16) -> Option<u8> {
         self.mapper.read(&mut self.memory, wires, address)
@@ -337,6 +365,23 @@ impl<M: Mapper> Board for Banked<M> {
         self.mapper.pattern_read(&mut self.memory, address);
         data
     }
+    #[inline(always)]
+    fn places(&self, address: u16, table: u16) -> ([u8; 2], [u32; 4]) {
+        let names =
+            [address, address ^ 0x400].map(|a| self.memory.name_banks[usize::from(a >> 10 & 3)]);
+        let first = usize::from(table >> 10 & 4);
+        (names, [0, 1, 2, 3].map(|i| (self.memory.pattern_banks[first + i] >> 10) as u32))
+    }
+    #[inline(always)]
+    fn name_table(&self, address: u16) -> &[u8; 0x400] {
+        let at = self.memory.name_at(address & !0x3ff);
+        self.memory.names[at..].first_chunk().expect("a whole table")
+    }
+    #[inline(always)]
+    fn pattern_bank(&self, address: u16) -> &[u8; 0x400] {
+        let at = self.memory.pattern_at(address & !0x3ff);
+        self.memory.patterns[at..].first_chunk().expect("a whole bank")
+    }
     fn write_pattern(&mut self, address: u16, data: u8) {
         let at = self.memory.pattern_at(address);
         if at >= self.memory.pattern_ram {
@@ -360,11 +405,23 @@ impl<M: Mapper> Board for Banked<M> {
     fn address_changed(&mut self, wires: &mut Wires, address: u16, at: Clock) {
         self.mapper.address_changed(&mut self.memory, wires, address, at);
     }
+    #[inline(always)]
+    fn rose_again(&mut self, wires: &Wires, at: Clock) {
+        self.mapper.rose_again(wires, at);
+    }
+    #[inline(always)]
+    fn rises_left(&self) -> u32 {
+        self.mapper.rises_left()
+    }
     fn add_sound(&mut self, now: Clock, samples: &mut [i16]) {
         self.mapper.add_sound(now, samples);
     }
     fn count_cycles(&mut self, wires: &mut Wires) {
         self.mapper.count_cycles(wires);
+    }
+    #[inline(always)]
+    fn interrupts_from(&self, cycle: Clock) -> Clock {
+        self.mapper.interrupts_from(cycle)
     }
     fn end_frame(&mut self, frame: Clock) {
         self.mapper.end_frame(frame);
@@ -815,6 +872,23 @@ impl Lines {
         }
     }
 
+    /// See [`Board::rose_again`].
+    #[inline(always)]
+    fn rose_again(&mut self, wires: &Wires, at: Clock) {
+        self.line = true;
+        self.counts_at = at + self.filter * wires.dot;
+    }
+
+    /// See [`Board::rises_left`]. Revision A may need more.
+    #[inline(always)]
+    fn rises_left(&self) -> u32 {
+        match self {
+            Self { enabled: false, .. } => u32::MAX,
+            Self { count: 0, .. } | Self { reload: true, .. } => 1 + u32::from(self.latch),
+            _ => self.count.into(),
+        }
+    }
+
     /// See [`Board::end_frame`].
     fn end_frame(&mut self, frame: Clock) {
         self.counts_at = self.counts_at.saturating_sub(frame);
@@ -915,6 +989,7 @@ impl Mmc3 {
 
 impl Mapper for Mmc3 {
     const WATCHES: bool = true;
+    const LINES: bool = true;
 
     fn power_on(&mut self, memory: &mut Memory) {
         memory.work_readable = false;
@@ -1005,6 +1080,14 @@ impl Mapper for Mmc3 {
     #[inline(always)]
     fn address_changed(&mut self, _: &mut Memory, wires: &mut Wires, address: u16, at: Clock) {
         self.lines.address_changed(wires, address, at);
+    }
+    #[inline(always)]
+    fn rose_again(&mut self, wires: &Wires, at: Clock) {
+        self.lines.rose_again(wires, at);
+    }
+    #[inline(always)]
+    fn rises_left(&self) -> u32 {
+        self.lines.rises_left()
     }
     fn end_frame(&mut self, frame: Clock) {
         self.lines.end_frame(frame);

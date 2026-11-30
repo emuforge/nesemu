@@ -22,6 +22,7 @@ trait Any: Send {
     fn write_low(&mut self, memory: &mut Memory, wires: &mut Wires, address: u16, data: u8);
     fn add_sound(&mut self, now: Clock, samples: &mut [i16]);
     fn count_cycles(&mut self, wires: &mut Wires);
+    fn interrupts_from(&self, cycle: Clock) -> Clock;
     fn end_frame(&mut self, frame: Clock);
     fn reset(&mut self);
     fn state(&mut self, io: &mut StateIo);
@@ -56,6 +57,9 @@ impl<M: Mapper> Any for M {
     }
     fn count_cycles(&mut self, wires: &mut Wires) {
         Mapper::count_cycles(self, wires);
+    }
+    fn interrupts_from(&self, cycle: Clock) -> Clock {
+        Mapper::interrupts_from(self, cycle)
     }
     fn end_frame(&mut self, frame: Clock) {
         Mapper::end_frame(self, frame);
@@ -127,6 +131,9 @@ impl<const COUNTS: bool> Mapper for Shared<COUNTS> {
         if COUNTS {
             (*self.0).count_cycles(wires);
         }
+    }
+    fn interrupts_from(&self, cycle: Clock) -> Clock {
+        (*self.0).interrupts_from(cycle)
     }
     fn end_frame(&mut self, frame: Clock) {
         (*self.0).end_frame(frame);

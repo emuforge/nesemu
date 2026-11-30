@@ -70,9 +70,62 @@ pub struct Wires {
     /// When this instruction looked for interrupts, if that was not just before its last cycle.
     polled_at: Clock,
     irq_low: u8,
+    /// All of the processor when it last went back in the program, and when that was. It is zero
+    /// when something else than the processor's registers has changed since, or could have. It is
+    /// never saved, as each frame begins with [`Cpu::service`].
+    seen: u64,
+    seen_at: Clock,
+}
+
+/// The bus, with the bytes of the instruction that runs. They stay next to the code that uses
+/// them, and not in memory, and where they are is known to be where the program counter was.
+/// Nothing reads them again after an instruction's own write, which can change the bank.
+struct Ahead<'a, T> {
+    bus: &'a mut T,
+    at: u16,
+    bytes: [u8; 4],
+}
+
+impl<T: Bus> Bus for Ahead<'_, T> {
+    const CYCLE: Clock = T::CYCLE;
+    const PLAIN: bool = T::PLAIN;
+
+    #[inline(always)]
+    fn read(&mut self, wires: &mut Wires, address: u16) -> u8 {
+        match self.bytes.get(usize::from(address.wrapping_sub(self.at))) {
+            Some(&byte) => byte,
+            None => self.bus.read(wires, address),
+        }
+    }
+    #[inline(always)]
+    fn write(&mut self, wires: &mut Wires, address: u16, data: u8) {
+        self.bus.write(wires, address, data);
+    }
+    #[inline(always)]
+    fn run(&mut self, wires: &mut Wires) -> Clock {
+        self.bus.run(wires)
+    }
+    #[inline(always)]
+    fn dma(&mut self, wires: &mut Wires, address: u16) {
+        self.bus.dma(wires, address);
+    }
 }
 
 impl Wires {
+    /// Something happens that a program can wait for, or that happens again each time.
+    #[inline(always)]
+    pub fn stir(&mut self) {
+        self.seen = 0;
+    }
+
+    /// This is about to be written to RAM. The same value again changes nothing.
+    #[inline(always)]
+    fn stir_ram(&mut self, address: u16, data: u8) {
+        if self.ram[usize::from(address & 0x7ff)] != data {
+            self.stir();
+        }
+    }
+
     /// Master clocks since the console was turned on.
     pub fn total(&self) -> u64 {
         self.past + u64::from(self.now)
@@ -166,6 +219,14 @@ impl Wires {
 pub trait Bus {
     /// How long a cycle is, in master clocks.
     const CYCLE: Clock = CYCLE;
+    /// See [`crate::board::Board::PLAIN`]. Then a read that can do or see more than the memory
+    /// that is there calls [`Wires::stir`].
+    const PLAIN: bool = false;
+    /// Four bytes of the program from this address on, if reading them does nothing else.
+    #[inline(always)]
+    fn program_ahead(&self, _address: u16) -> Option<&[u8; 4]> {
+        None
+    }
     /// Reads an address, with all that reading it does. The processor sets its buses from it.
     fn read(&mut self, wires: &mut Wires, address: u16) -> u8;
     /// Writes to an address. Both buses already have the value.
@@ -242,6 +303,8 @@ impl Cpu {
                 irq_at: NEVER,
                 polled_at: NEVER,
                 irq_low: 0,
+                seen: 0,
+                seen_at: 0,
             },
             a: 0,
             x: 0,
@@ -324,6 +387,7 @@ impl Cpu {
 
     /// Brings devices up to now and takes an interrupt that is due.
     pub fn service<T: Bus>(&mut self, bus: &mut T) {
+        self.wires.stir();
         let mut next = bus.run(&mut self.wires).min(self.wires.frame);
         let w = &mut self.wires;
         let polled = if w.polled_at == NEVER { w.now } else { w.polled_at };
@@ -420,6 +484,10 @@ impl Cpu {
 
     #[inline(always)]
     fn write<T: Bus>(&mut self, bus: &mut T, address: u32, data: u8) {
+        match address as u16 {
+            address @ 0..0x2000 => self.wires.stir_ram(address, data),
+            _ => self.wires.stir(),
+        }
         self.wires.set_buses(data);
         bus.write(&mut self.wires, address as u16, data);
     }
@@ -456,6 +524,7 @@ impl Cpu {
 
     #[inline(always)]
     fn push(&mut self, data: u8) {
+        self.wires.stir_ram(0x100 + u16::from(self.sp), data);
         self.wires.ram[0x100 + usize::from(self.sp)] = data;
         self.wires.set_buses(data);
         self.sp = self.sp.wrapping_sub(1);
@@ -675,6 +744,7 @@ impl Cpu {
 
     #[inline(always)]
     fn store_zero(&mut self, address: u8, data: u8) {
+        self.wires.stir_ram(address.into(), data);
         self.wires.ram[usize::from(address)] = data;
         self.wires.set_buses(data);
     }
@@ -885,6 +955,32 @@ impl Cpu {
             self.wires.polled_at = self.wires.began + 2 * T::CYCLE;
         }
         self.tick::<T>(1);
+        if offset < 0 {
+            self.went_back::<T>();
+        }
+    }
+
+    /// The processor went back in the program. When all of it is as it was the last time, and
+    /// nothing else was done since, then it waits: it does the same again, in the same time, until
+    /// devices have to be looked at. So most of the wait is passed at once. The last time around is
+    /// always run, and leaves the rest as it has to be.
+    #[inline(always)]
+    fn went_back<T: Bus>(&mut self) {
+        if !T::PLAIN {
+            return;
+        }
+        let w = &mut self.wires;
+        let registers = u32::from_le_bytes([self.a, self.x, self.y, self.sp]);
+        let flags = [self.c, u8::from(self.v), u8::from(self.d), u8::from(w.masked)];
+        let flags = flags.iter().fold(1, |all, &flag| all << 1 | u16::from(flag));
+        let flags = flags << 9 | self.nz;
+        let now = u64::from(registers) << 32 | u64::from(w.pc) << 16 | u64::from(flags);
+        if now == w.seen {
+            let pass = w.now - w.seen_at;
+            w.now += w.wake.saturating_sub(w.now + 1) / pass * pass;
+        }
+        w.seen = now;
+        w.seen_at = w.now;
     }
 
     /// With the line already low, an interrupt comes after the instruction that follows.
@@ -894,6 +990,7 @@ impl Cpu {
     }
 
     fn sei<T: Bus>(&mut self, bus: &mut T) {
+        self.wires.stir();
         self.implied(bus);
         if !self.wires.masked {
             self.wires.masked = true;
@@ -905,6 +1002,7 @@ impl Cpu {
     }
 
     fn cli<T: Bus>(&mut self, bus: &mut T) {
+        self.wires.stir();
         self.implied(bus);
         if self.wires.masked {
             self.wires.masked = false;
@@ -915,6 +1013,7 @@ impl Cpu {
     }
 
     fn plp<T: Bus>(&mut self, bus: &mut T) {
+        self.wires.stir();
         self.implied(bus);
         self.tick::<T>(2);
         let before = self.wires.masked;
@@ -931,6 +1030,7 @@ impl Cpu {
     }
 
     fn rti<T: Bus>(&mut self, bus: &mut T) {
+        self.wires.stir();
         self.implied(bus);
         self.tick::<T>(4);
         let p = self.pull();
@@ -1003,9 +1103,30 @@ impl Cpu {
         }
     }
 
-    /// Runs one instruction.
+    /// Runs one instruction. Its bytes are read together when they are in one bank of the program.
     #[inline(always)]
     pub fn step<T: Bus>(&mut self, bus: &mut T) {
+        let at = self.wires.pc;
+        if T::PLAIN {
+            if let Some(&bytes) = bus.program_ahead(at) {
+                self.run_one(&mut Ahead { bus, at, bytes });
+            } else {
+                self.step_alone(bus);
+            }
+        } else {
+            self.run_one(bus);
+        }
+    }
+
+    /// Runs one instruction that is in RAM, or at the end of a bank.
+    #[cold]
+    #[inline(never)]
+    fn step_alone<T: Bus>(&mut self, bus: &mut T) {
+        self.run_one(bus);
+    }
+
+    #[inline(always)]
+    fn run_one<T: Bus>(&mut self, bus: &mut T) {
         self.wires.began = self.wires.now;
         self.wires.polled_at = NEVER;
         let opcode = self.fetch(bus);
@@ -1140,8 +1261,12 @@ impl Cpu {
             0xc8 => implied!(self.ldy(self.y.wrapping_add(1))),
 
             0x4c => {
+                let from = self.wires.pc.wrapping_sub(1);
                 self.wires.pc = self.read16(bus, u32::from(self.wires.pc));
                 self.tick::<T>(3);
+                if self.wires.pc <= from {
+                    self.went_back::<T>();
+                }
             }
             0x6c => self.jmp_indirect(bus),
             0x20 => self.jsr(bus),

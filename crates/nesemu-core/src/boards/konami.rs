@@ -23,8 +23,28 @@ impl VrcIrq {
     /// The counter when the console is turned on.
     pub const NEW: Self = Self { control: 0, latch: 0, count: 0, dots: 0, cycles: Cycles::NEW };
 
+    /// How many more cycles it counts until it interrupts. Each is three dots, and the counter
+    /// counts one for each line of 341, or with a bit of the control for each cycle.
+    fn left(&self) -> u32 {
+        let counts = 0x100 - u32::from(self.count);
+        if self.control & 4 != 0 { counts } else { (341 * counts - self.dots as u32).div_ceil(3) }
+    }
+
+    /// See [`Board::interrupts_from`](crate::board::Board::interrupts_from).
+    pub fn interrupts_from(&self, cycle: Clock) -> Clock {
+        self.cycles.interrupts_from(self.left(), cycle)
+    }
+
     /// Counts each cycle until now.
     pub fn run(&mut self, wires: &mut Wires) {
+        let passed = self.cycles.pass(wires, self.left() - 1);
+        if self.control & 4 != 0 {
+            self.count += passed as u8;
+        } else {
+            let dots = self.dots as u32 + 3 * passed;
+            self.count += (dots / 341) as u8;
+            self.dots = (dots % 341) as _;
+        }
         let Self { control, latch, count, dots, cycles } = self;
         cycles.run(wires, || {
             if *control & 4 == 0 {
@@ -206,6 +226,9 @@ impl<const FOUR: bool> Mapper for Vrc24<FOUR> {
             _ => {}
         }
     }
+    fn interrupts_from(&self, cycle: Clock) -> Clock {
+        self.irq.interrupts_from(cycle)
+    }
     fn count_cycles(&mut self, wires: &mut Wires) {
         self.irq.run(wires);
     }
@@ -234,6 +257,11 @@ pub struct Vrc3 {
 impl Vrc3 {
     /// The chip when it is turned on.
     pub const NEW: Self = Self { count: 0, enabled: false, cycles: Cycles::ON };
+
+    /// How many more cycles it counts until it interrupts.
+    fn left(&self) -> u32 {
+        if self.enabled { 0x1_0000 - u32::from(self.count) } else { u32::MAX }
+    }
 }
 
 impl Mapper for Vrc3 {
@@ -257,7 +285,14 @@ impl Mapper for Vrc3 {
             _ => {}
         }
     }
+    fn interrupts_from(&self, cycle: Clock) -> Clock {
+        self.cycles.interrupts_from(self.left(), cycle)
+    }
     fn count_cycles(&mut self, wires: &mut Wires) {
+        let passed = self.cycles.pass(wires, self.left() - 1);
+        if self.enabled {
+            self.count += passed as u16;
+        }
         let Self { count, enabled, cycles } = self;
         cycles.run(wires, || {
             if !*enabled {

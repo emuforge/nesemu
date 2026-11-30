@@ -180,6 +180,9 @@ impl Mapper for Vrc6 {
             _ => {}
         }
     }
+    fn interrupts_from(&self, cycle: Clock) -> Clock {
+        self.irq.interrupts_from(cycle)
+    }
     fn count_cycles(&mut self, wires: &mut Wires) {
         self.irq.run(wires);
     }

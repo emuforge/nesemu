@@ -6,7 +6,7 @@
 
 use super::sunsoft5b::Sound;
 use super::{HORIZONTAL, Mapper, Memory, Names, VERTICAL};
-use crate::cpu::{Clock, IrqSource, Wires};
+use crate::cpu::{Clock, IrqSource, NEVER, Wires};
 use crate::region::Region;
 use crate::sound::Played;
 use forge_state::{StateIo, Stateful};
@@ -36,6 +36,24 @@ impl Cycles {
             }
             self.next += wires.cycle;
         }
+    }
+
+    /// Passes cycles until now, but no more that count than this, and says how many counted. What
+    /// is left to interrupt is for [`Cycles::run`].
+    pub fn pass(&mut self, wires: &Wires, most: u32) -> u32 {
+        if self.next > wires.now {
+            return 0;
+        }
+        let due = (wires.now - self.next) / wires.cycle + 1;
+        let passed = if self.on { due.min(most) } else { due };
+        self.next += passed * wires.cycle;
+        if self.on { passed } else { 0 }
+    }
+
+    /// See [`Board::interrupts_from`](crate::board::Board::interrupts_from). The last of this
+    /// many cycles interrupts. With `u32::MAX`, none does.
+    pub fn interrupts_from(&self, left: u32, cycle: Clock) -> Clock {
+        if self.on && left != u32::MAX { self.next + (left - 1) * cycle } else { NEVER }
     }
 
     /// Starts counting from the next frame.
@@ -85,6 +103,15 @@ impl Fme7 {
             enabled: false,
             cycles: Cycles::NEW,
             sound: Sound::new(region),
+        }
+    }
+
+    /// How many more cycles it counts until it interrupts.
+    fn left(&self) -> u32 {
+        match self.count {
+            _ if !self.enabled => u32::MAX,
+            0 => 0x1_0000,
+            count => count.into(),
         }
     }
 
@@ -158,7 +185,12 @@ impl Mapper for Fme7 {
             memory.work[at] = data;
         }
     }
+    fn interrupts_from(&self, cycle: Clock) -> Clock {
+        self.cycles.interrupts_from(self.left(), cycle)
+    }
     fn count_cycles(&mut self, wires: &mut Wires) {
+        let passed = self.cycles.pass(wires, self.left() - 1);
+        self.count = self.count.wrapping_sub(passed as u16);
         let Self { count, enabled, cycles, .. } = self;
         cycles.run(wires, || {
             *count = count.wrapping_sub(1);
@@ -220,6 +252,16 @@ pub fn set_half(register: &mut u8, high: bool, data: u8) {
     *register = if high { *register & 0x0f | data << 4 } else { *register & 0xf0 | data & 0x0f };
 }
 
+impl Ss88006 {
+    /// How many more cycles it counts until it interrupts.
+    fn left(&self) -> u32 {
+        match self.count & self.mask {
+            0 => u32::MAX,
+            count => count.into(),
+        }
+    }
+}
+
 impl Mapper for Ss88006 {
     const COUNTS: bool = true;
 
@@ -277,7 +319,15 @@ impl Mapper for Ss88006 {
             _ => {}
         }
     }
+    fn interrupts_from(&self, cycle: Clock) -> Clock {
+        self.cycles.interrupts_from(self.left(), cycle)
+    }
     fn count_cycles(&mut self, wires: &mut Wires) {
+        let left = self.left();
+        let passed = self.cycles.pass(wires, left - 1);
+        if left != u32::MAX {
+            self.count -= passed as u16;
+        }
         let Self { count, mask, cycles, .. } = self;
         cycles.run(wires, || {
             if *count & *mask == 0 {
@@ -305,6 +355,20 @@ fn down_to_0(count: &mut u16, enabled: &mut bool) -> bool {
     *count -= 1;
     *enabled = *count != 0;
     !*enabled
+}
+
+/// How many more cycles that takes.
+fn left_to_0(count: u16, enabled: bool) -> u32 {
+    if enabled && count != 0 { count.into() } else { u32::MAX }
+}
+
+/// Passes cycles, but not the one that interrupts.
+fn pass_to_0(cycles: &mut Cycles, wires: &Wires, count: &mut u16, enabled: bool) {
+    let left = left_to_0(*count, enabled);
+    let passed = cycles.pass(wires, left - 1);
+    if left != u32::MAX {
+        *count -= passed as u16;
+    }
 }
 
 /// Sunsoft-3, mapper 67.
@@ -360,8 +424,12 @@ impl Mapper for Sunsoft3 {
             _ => {}
         }
     }
+    fn interrupts_from(&self, cycle: Clock) -> Clock {
+        self.cycles.interrupts_from(left_to_0(self.count, self.enabled), cycle)
+    }
     fn count_cycles(&mut self, wires: &mut Wires) {
         let Self { count, enabled, cycles, .. } = self;
+        pass_to_0(cycles, wires, count, *enabled);
         cycles.run(wires, || {
             let over = down_to_0(count, enabled);
             if over {
@@ -428,8 +496,12 @@ impl Mapper for H3001 {
             _ => {}
         }
     }
+    fn interrupts_from(&self, cycle: Clock) -> Clock {
+        self.cycles.interrupts_from(left_to_0(self.count, self.enabled), cycle)
+    }
     fn count_cycles(&mut self, wires: &mut Wires) {
         let Self { count, enabled, cycles, .. } = self;
+        pass_to_0(cycles, wires, count, *enabled);
         cycles.run(wires, || down_to_0(count, enabled));
     }
     fn end_frame(&mut self, frame: Clock) {

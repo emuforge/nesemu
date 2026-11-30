@@ -45,7 +45,9 @@ work together. They all hold here. MUST, SHOULD and MAY are used as in RFC 2119.
 - There is one
   [standard build](https://github.com/emuforge/harness/blob/main/guides/commandments.md#the-standard-build),
   and its speed is measured automatically. No Cargo feature or environment
-  variable may change what it does or how fast it is.
+  variable may change what it does or how fast it is. **Switches that development
+  or sweeps need are kept,** such as the core's `shadow` feature. They are off by
+  default, in no build that is published or measured, and in `docs/testing.md`.
 - The core is deterministic. It reads no clock, random source, file or
   environment variable.
 - Savestates have a version, and older ones are still read.

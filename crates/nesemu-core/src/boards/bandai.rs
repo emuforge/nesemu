@@ -356,8 +356,12 @@ impl Mapper for Fcg {
             _ => bus & 0xef | u8::from(high) << 4,
         })
     }
+    fn interrupts_from(&self, cycle: Clock) -> Clock {
+        self.cycles.interrupts_from(u32::from(self.count) + 1, cycle)
+    }
     fn count_cycles(&mut self, wires: &mut Wires) {
         let Self { count, cycles, .. } = self;
+        *count -= cycles.pass(wires, u32::from(*count)) as u16;
         cycles.run(wires, || {
             let over = *count == 0;
             *count = count.wrapping_sub(1);

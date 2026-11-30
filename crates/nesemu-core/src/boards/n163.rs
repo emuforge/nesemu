@@ -145,6 +145,15 @@ impl N163 {
         })
     }
 
+    /// How many more cycles it counts until it interrupts.
+    fn left(&self) -> u32 {
+        if (0x8000..0xffff).contains(&self.count) {
+            0xffff - u32::from(self.count)
+        } else {
+            u32::MAX
+        }
+    }
+
     /// Where an address is in the patterns, if this name table is there.
     fn name_in_patterns(&self, address: u16) -> Option<usize> {
         let bank = self.names[usize::from(address >> 10 & 3)];
@@ -160,11 +169,38 @@ impl N163 {
 
 impl Board for N163 {
     const COUNTS: bool = true;
+    const TIMED: bool = true;
+    const STEADY: bool = true;
+    const PLAIN: bool = true;
+
+    #[inline(always)]
+    fn name_table(&self, address: u16) -> &[u8; 0x400] {
+        let address = address & !0x3ff;
+        let names = match self.name_in_patterns(address) {
+            Some(at) => &self.memory.patterns[at..],
+            None => &self.memory.names[self.name_at(address)..],
+        };
+        names.first_chunk().expect("a whole table")
+    }
+    #[inline(always)]
+    fn pattern_bank(&self, address: u16) -> &[u8; 0x400] {
+        let at = self.memory.pattern_at(address & !0x3ff);
+        self.memory.patterns[at..].first_chunk().expect("a whole bank")
+    }
 
     #[inline(always)]
     fn program(&mut self, address: u16) -> u8 {
         let bank = self.memory.program_banks[usize::from(address >> 13 & 3)];
         self.memory.program[bank + usize::from(address & 0x1fff)]
+    }
+    #[inline(always)]
+    fn program_ahead(&self, address: u16) -> Option<&[u8; 4]> {
+        let at = usize::from(address & 0x1fff);
+        if at > 0x2000 - 4 {
+            return None;
+        }
+        let bank = self.memory.program_banks[usize::from(address >> 13 & 3)];
+        self.memory.program.get(bank + at..)?.first_chunk()
     }
     fn read(&mut self, wires: &mut Wires, address: u16) -> Option<u8> {
         match address {
@@ -239,7 +275,15 @@ impl Board for N163 {
             }
         }
     }
+    fn interrupts_from(&self, cycle: Clock) -> Clock {
+        self.cycles.interrupts_from(self.left(), cycle)
+    }
     fn count_cycles(&mut self, wires: &mut Wires) {
+        let left = self.left();
+        let passed = self.cycles.pass(wires, left - 1);
+        if left != u32::MAX {
+            self.count += passed as u16;
+        }
         let Self { count, cycles, .. } = self;
         cycles.run(wires, || {
             if !(0x8000..0xffff).contains(count) {

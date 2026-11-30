@@ -15,9 +15,9 @@ workspace = true
 
 [dependencies]
 nesemu-core = { path = "../../crates/nesemu-core" }
-forge-app = { git = "https://github.com/emuforge/forge", rev = "6ca06491f4352dcc77ca6405279a6379c7707cda" }
+forge-app = { git = "https://github.com/emuforge/forge", rev = "8b680d373028013a6adcc33adb57c4b67ca8dcf5" }
 # What every emuforge lab shares, at one commit.
-forge-lab = { git = "https://github.com/emuforge/forge", rev = "6ca06491f4352dcc77ca6405279a6379c7707cda" }
+forge-lab = { git = "https://github.com/emuforge/forge", rev = "8b680d373028013a6adcc33adb57c4b67ca8dcf5" }
 jpeg-encoder = "0.7"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

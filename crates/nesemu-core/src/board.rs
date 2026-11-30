@@ -21,10 +21,45 @@ pub trait Board: Clone + Send + 'static {
     const WATCHES: bool = false;
     /// Whether the board counts the processor's cycles, and so has to see each instruction's end.
     const COUNTS: bool = false;
+    /// Whether all that the board watches the PPU for is to count when address line 12 rises. It
+    /// then says how many rises it needs ([`Board::rises_left`]), and the PPU can fall behind.
+    const LINES: bool = false;
+    /// Whether a board that counts cycles says when it can interrupt ([`Board::interrupts_from`]),
+    /// and can count many of them at once. If so, it does not have to see each instruction's end.
+    const TIMED: bool = false;
+    /// Whether reading patterns and name tables changes nothing, so that where they are can be
+    /// found once a line.
+    const STEADY: bool = false;
+    /// Whether name tables and patterns only change when the PPU writes them or other banks are
+    /// shown, and [`Board::places`] says which are. Then a line can be known to be the same.
+    const KEYED: bool = false;
+    /// Whether, besides that, reading the program changes nothing, and nothing has to run
+    /// between instructions.
+    const PLAIN: bool = false;
     /// Whether the board has to know what the PPU does.
     const SEES_PPU: bool = false;
     /// Reads the program, at `$8000-$FFFF`.
     fn program(&mut self, address: u16) -> u8;
+    /// Four bytes of the program from this address on, if they are in one bank. It is only asked
+    /// when [`Board::PLAIN`] is set.
+    #[inline(always)]
+    fn program_ahead(&self, _address: u16) -> Option<&[u8; 4]> {
+        None
+    }
+    /// The name table that has this address, and the KiB of patterns that has this one. They
+    /// are only asked for when [`Board::STEADY`] is set.
+    fn name_table(&self, _address: u16) -> &[u8; 0x400] {
+        unreachable!()
+    }
+    /// See [`Board::name_table`].
+    fn pattern_bank(&self, _address: u16) -> &[u8; 0x400] {
+        unreachable!()
+    }
+    /// Which name tables are at this address and beside it, and which KiB of memory the four of
+    /// this pattern table are. They are only asked for when [`Board::KEYED`] is set.
+    fn places(&self, _address: u16, _table: u16) -> ([u8; 2], [u32; 4]) {
+        unreachable!()
+    }
     /// Reads `$4020-$7FFF`, or nothing when nothing answers there.
     #[inline(always)]
     fn read(&mut self, _wires: &mut Wires, _address: u16) -> Option<u8> {
@@ -50,6 +85,15 @@ pub trait Board: Clone + Send + 'static {
     /// The PPU put another address on its bus at `at`.
     #[inline(always)]
     fn address_changed(&mut self, _wires: &mut Wires, _address: u16, _at: Clock) {}
+    /// After a rise, there were more that came too soon to count. This is when the last one was.
+    #[inline(always)]
+    fn rose_again(&mut self, _wires: &Wires, _at: Clock) {}
+    /// How many more rises of address line 12 have to count before it can interrupt, or
+    /// `u32::MAX` when it cannot. It can be too few, and never too many.
+    #[inline(always)]
+    fn rises_left(&self) -> u32 {
+        0
+    }
     /// Dot 257 of a line that is drawn.
     #[inline(always)]
     fn sprites_start(&mut self, _wires: &mut Wires) {}
@@ -66,6 +110,12 @@ pub trait Board: Clone + Send + 'static {
     fn mask_written(&mut self, _on: bool) {}
     /// Counts the processor's cycles until now.
     fn count_cycles(&mut self, _wires: &mut Wires) {}
+    /// When its cycles can next interrupt, if nothing is written until then. It can be too early,
+    /// and never too late. A cycle is this long.
+    #[inline(always)]
+    fn interrupts_from(&self, _cycle: Clock) -> Clock {
+        0
+    }
     /// Adds the cartridge's own sound to this frame's samples, which end now.
     fn add_sound(&mut self, _now: Clock, _samples: &mut [i16]) {}
     /// Starts counting from the next frame.
@@ -303,11 +353,32 @@ impl<B: Board, const DENDY: bool> Board for Abroad<B, DENDY> {
     const REGION: Region = if DENDY { Region::Dendy } else { Region::Pal };
     const WATCHES: bool = B::WATCHES;
     const COUNTS: bool = B::COUNTS;
+    const LINES: bool = B::LINES;
+    const TIMED: bool = B::TIMED;
+    const STEADY: bool = B::STEADY;
+    const KEYED: bool = B::KEYED;
+    const PLAIN: bool = B::PLAIN;
     const SEES_PPU: bool = B::SEES_PPU;
 
     #[inline(always)]
+    fn name_table(&self, address: u16) -> &[u8; 0x400] {
+        self.0.name_table(address)
+    }
+    #[inline(always)]
+    fn pattern_bank(&self, address: u16) -> &[u8; 0x400] {
+        self.0.pattern_bank(address)
+    }
+    #[inline(always)]
+    fn places(&self, address: u16, table: u16) -> ([u8; 2], [u32; 4]) {
+        self.0.places(address, table)
+    }
+    #[inline(always)]
     fn program(&mut self, address: u16) -> u8 {
         self.0.program(address)
+    }
+    #[inline(always)]
+    fn program_ahead(&self, address: u16) -> Option<&[u8; 4]> {
+        self.0.program_ahead(address)
     }
     #[inline(always)]
     fn read(&mut self, wires: &mut Wires, address: u16) -> Option<u8> {
@@ -340,6 +411,14 @@ impl<B: Board, const DENDY: bool> Board for Abroad<B, DENDY> {
         self.0.address_changed(wires, address, at);
     }
     #[inline(always)]
+    fn rose_again(&mut self, wires: &Wires, at: Clock) {
+        self.0.rose_again(wires, at);
+    }
+    #[inline(always)]
+    fn rises_left(&self) -> u32 {
+        self.0.rises_left()
+    }
+    #[inline(always)]
     fn sprites_start(&mut self, wires: &mut Wires) {
         self.0.sprites_start(wires);
     }
@@ -358,6 +437,10 @@ impl<B: Board, const DENDY: bool> Board for Abroad<B, DENDY> {
     }
     fn count_cycles(&mut self, wires: &mut Wires) {
         self.0.count_cycles(wires);
+    }
+    #[inline(always)]
+    fn interrupts_from(&self, cycle: Clock) -> Clock {
+        self.0.interrupts_from(cycle)
     }
     fn add_sound(&mut self, now: Clock, samples: &mut [i16]) {
         self.0.add_sound(now, samples);
@@ -430,9 +513,32 @@ impl Nrom {
 }
 
 impl Board for Nrom {
+    const STEADY: bool = true;
+    const KEYED: bool = true;
+    const PLAIN: bool = true;
+
+    #[inline(always)]
+    fn name_table(&self, address: u16) -> &[u8; 0x400] {
+        let at = self.name_at(address & !0x3ff);
+        self.names[at..].first_chunk().expect("a whole table")
+    }
+    #[inline(always)]
+    fn pattern_bank(&self, address: u16) -> &[u8; 0x400] {
+        let at = usize::from(address & 0x1c00);
+        self.patterns[at..].first_chunk().expect("a whole bank")
+    }
+    #[inline(always)]
+    fn places(&self, address: u16, table: u16) -> ([u8; 2], [u32; 4]) {
+        let names = [address, address ^ 0x400].map(|a| (self.name_at(a) >> 10) as u8);
+        (names, [0, 1, 2, 3].map(|i| u32::from(table >> 10 & 4) + i))
+    }
     #[inline(always)]
     fn program(&mut self, address: u16) -> u8 {
         self.program[usize::from(address & 0x7fff)]
+    }
+    #[inline(always)]
+    fn program_ahead(&self, address: u16) -> Option<&[u8; 4]> {
+        self.program[usize::from(address & 0x7fff)..].first_chunk()
     }
     #[inline(always)]
     fn pattern(&mut self, address: u16) -> u8 {

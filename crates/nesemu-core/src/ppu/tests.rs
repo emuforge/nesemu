@@ -2,14 +2,27 @@ use super::*;
 use crate::board::Abroad;
 use crate::cpu::{CYCLE, Cpu};
 
-/// Pattern memory whose tile 1 is solid, and name tables that can be written.
+/// Pattern memory whose tile 1 is solid, and name tables that can be written. Only a board that
+/// watches the PPU has to see each address, and no line is drawn at once with it.
 #[derive(Clone)]
-struct Plain {
+struct Plain<const WATCHES: bool = false> {
     names: [u8; 0x1000],
     changes: usize,
+    /// When address line 12 rose, at least 16 dots after it did before, and when it last did.
+    rises: Vec<Clock>,
+    rose: Clock,
+    high: bool,
 }
 
-impl Board for Plain {
+impl<const WATCHES: bool> Plain<WATCHES> {
+    fn new() -> Self {
+        Self { names: [0; 0x1000], changes: 0, rises: vec![], rose: 0, high: false }
+    }
+}
+
+impl<const WATCHES: bool> Board for Plain<WATCHES> {
+    const WATCHES: bool = WATCHES;
+
     fn state(&mut self, _: &mut forge_state::StateIo) {}
     fn program(&mut self, _: u16) -> u8 {
         0
@@ -24,23 +37,36 @@ impl Board for Plain {
     fn write_name(&mut self, address: u16, data: u8) {
         self.names[usize::from(address & 0xfff)] = data;
     }
-    fn address_changed(&mut self, _: &mut Wires, _: u16, _: Clock) {
+    fn address_changed(&mut self, _: &mut Wires, address: u16, at: Clock) {
         self.changes += 1;
+        let before = std::mem::replace(&mut self.high, address & 0x1000 != 0);
+        if self.high && !before {
+            if at >= self.rose + 16 * DOT {
+                self.rises.push(at);
+            }
+            self.rose = at;
+        }
     }
 }
 
-struct Test {
+struct Test<const WATCHES: bool = false> {
     ppu: Ppu,
     wires: Wires,
-    board: Plain,
+    board: Plain<WATCHES>,
 }
 
 impl Test {
-    /// A PPU whose first frame, the one after power-on, is over.
+    /// See [`Test::with_board`]. Its board does not watch the PPU.
     fn new() -> Self {
+        Self::with_board()
+    }
+}
+
+impl<const WATCHES: bool> Test<WATCHES> {
+    /// A PPU whose first frame, the one after power-on, is over.
+    fn with_board() -> Self {
         let wires = Cpu::new(Box::new([0; 0x800]), FRAME, [CYCLE, DOT]).wires;
-        let mut t =
-            Self { ppu: Ppu::new(), wires, board: Plain { names: [0; 0x1000], changes: 0 } };
+        let mut t = Self { ppu: Ppu::new(), wires, board: Plain::new() };
         t.ppu.palette = std::array::from_fn(|i| i as u8);
         t.ppu.update_colors(0);
         t.frame();
@@ -183,38 +209,50 @@ fn a_ninth_sprite_on_a_line_sets_overflow() {
     }
 }
 
+/// Three frames with background and sprites, drawn with these stops: the picture, what `$2002`
+/// had at the last stop of each frame, the address at the end, and how many addresses the board saw.
+#[allow(clippy::type_complexity)]
+fn draw<const WATCHES: bool>(
+    stops: &dyn Fn(Clock) -> Clock,
+) -> ((Box<[u16; WIDTH * HEIGHT]>, Vec<u16>, u16), usize) {
+    let mut t = Test::<WATCHES>::with_board();
+    for (i, name) in t.board.names.iter_mut().enumerate() {
+        *name = (i % 3 == 0) as u8;
+    }
+    for i in 0..64 {
+        let y = (i * 37 % 240) as u8;
+        t.ppu.oam[i * 4..][..4].copy_from_slice(&[y, 1, (i * 29) as u8, (i * 53) as u8]);
+    }
+    (t.ppu.scroll.latch, t.ppu.scroll.fine_x) = (0x1234, 5);
+    t.show(ALL);
+    let mut statuses = vec![];
+    for _ in 0..3 {
+        t.begin();
+        let mut at = 0;
+        while at < FRAME - DOT * 4 {
+            at += stops(at);
+            t.run_to(at.min(FRAME - DOT * 4));
+        }
+        statuses.push(t.ppu.status);
+        t.end();
+    }
+    ((t.ppu.picture.clone(), statuses, t.ppu.scroll.address), t.board.changes)
+}
+
 #[test]
 fn stopping_anywhere_gives_the_same_picture() {
-    let draw = |stops: &dyn Fn(Clock) -> Clock| {
-        let mut t = Test::new();
-        for (i, name) in t.board.names.iter_mut().enumerate() {
-            *name = (i % 3 == 0) as u8;
-        }
-        for i in 0..64 {
-            let y = (i * 37 % 240) as u8;
-            t.ppu.oam[i * 4..][..4].copy_from_slice(&[y, 1, (i * 29) as u8, (i * 53) as u8]);
-        }
-        (t.ppu.scroll.latch, t.ppu.scroll.fine_x) = (0x1234, 5);
-        t.show(ALL);
-        let mut statuses = vec![];
-        for _ in 0..3 {
-            t.begin();
-            let mut at = 0;
-            while at < FRAME - DOT * 4 {
-                at += stops(at);
-                t.run_to(at.min(FRAME - DOT * 4));
-            }
-            statuses.push(t.ppu.status);
-            t.end();
-        }
-        (t.ppu.picture.clone(), statuses, t.ppu.scroll.address, t.board.changes)
+    let whole = draw::<false>(&|_| FRAME);
+    let watched = draw::<true>(&|_| FRAME);
+    assert!(whole.0.0.iter().any(|&p| p >= 0x10), "sprites are drawn");
+    assert!(whole.0 == watched.0, "lines that are drawn at once are as those drawn dot by dot");
+    let check = |stops: &dyn Fn(Clock) -> Clock, name: &str| {
+        assert!(draw::<false>(stops).0 == whole.0, "{name}");
+        assert!(draw::<true>(stops) == watched, "{name}, with a board that watches");
     };
-    let whole = draw(&|_| FRAME);
-    assert!(whole.0.iter().any(|&p| p >= 0x10), "sprites are drawn");
     for stops in [1, 3, 5, 7, 13, 341, 1000] {
-        assert!(draw(&|_| stops * DOT) == whole, "every {stops} dots");
+        check(&|_| stops * DOT, &format!("every {stops} dots"));
     }
-    assert!(draw(&|at| DOT * (1 + at / DOT * 7 % 19)) == whole, "uneven stops");
+    check(&|at| DOT * (1 + at / DOT * 7 % 19), "uneven stops");
 }
 
 /// How many lines after the picture's end vertical blanking begins.
@@ -242,8 +280,94 @@ fn lines_until_blanking<B: Board>(mut board: B) -> Clock {
 
 #[test]
 fn a_dendy_waits_50_lines_more_before_vertical_blanking() {
-    let board = || Plain { names: [0; 0x1000], changes: 0 };
+    let board = || Plain::<false>::new();
     assert_eq!(lines_until_blanking(board()), 1);
     assert_eq!(lines_until_blanking(Abroad::<_, false>(board())), 1, "PAL");
     assert_eq!(lines_until_blanking(Abroad::<_, true>(board())), 51, "Dendy");
+}
+
+/// Numbers that look random, and are the same each time.
+fn numbers(mut seed: u64) -> impl FnMut() -> u64 {
+    move || {
+        seed = seed.wrapping_mul(0x5851_f42d_4c95_7f2d).wrapping_add(0x1405_7b7e_f767_814f);
+        seed >> 33
+    }
+}
+
+/// A PPU with sprites and settings that are random. Many of the sprites are in the same lines.
+fn scene(next: &mut impl FnMut() -> u64) -> Test<true> {
+    let mut t = Test::<true>::with_board();
+    t.board.names.iter_mut().for_each(|name| *name = u8::from(next().is_multiple_of(4)));
+    let (top, height) = (next() % 200, 1 + next() % 100);
+    let tiles = [0xff, 0x01, 0xfe][(next() % 3) as usize];
+    for sprite in t.ppu.oam.as_chunks_mut::<4>().0 {
+        let y = if next().is_multiple_of(8) { next() % 256 } else { top + next() % height };
+        *sprite = [y as u8, next() as u8 & tiles | 1 & !tiles, next() as u8 & 0xe3, next() as u8];
+    }
+    let set = next() as u8 & (ctrl::BACKGROUND_TABLE | ctrl::SPRITE_TABLE | ctrl::TALL);
+    t.ppu.ctrl = set;
+    t.ppu.update_sprite_height(set);
+    t.show(ALL);
+    t
+}
+
+#[test]
+fn the_status_never_changes_before_the_ppu_says_that_it_can() {
+    let mut next = numbers(1);
+    let (mut hits, mut overflows, mut waits) = (0, 0, 0);
+    for _ in 0..150 {
+        let mut t = scene(&mut next);
+        // Sprites of the frame before can still be in the first line.
+        t.frame();
+        t.begin();
+        let frame = t.wires.frame;
+        let (mut at, mut expected) = (VBLANK_END, (0, 0));
+        while at < frame - 20 * DOT {
+            at += (1 + next() as Clock % 60) * DOT;
+            t.run_to(at.min(frame - 20 * DOT));
+            let now = t.ppu.position::<Plain<true>>();
+            if now <= expected.1 {
+                assert_eq!(t.ppu.status, expected.0, "at {now}, before {}", expected.1);
+            }
+            let until = t.ppu.find_still::<Plain<true>>(frame);
+            waits += u32::from(until > now + LINE * DOT);
+            if now >= expected.1 || until > expected.1 {
+                expected = (t.ppu.status, until);
+            }
+        }
+        hits += u32::from(t.ppu.status & status::SPRITE_0 != 0);
+        overflows += u32::from(t.ppu.status & status::OVERFLOW != 0);
+    }
+    assert!(hits > 20 && overflows > 20 && waits > 1000, "{hits}, {overflows}, {waits}");
+}
+
+#[test]
+fn line_12_never_rises_more_often_than_the_ppu_says_that_it_can() {
+    let mut next = numbers(2);
+    let mut waits = 0;
+    for _ in 0..150 {
+        let mut t = scene(&mut next);
+        t.frame();
+        t.board.rose = 0;
+        t.begin();
+        let frame = t.wires.frame;
+        let mut said = vec![];
+        let mut at = VBLANK_END;
+        while at < frame - 20 * DOT {
+            at += (1 + next() as Clock % 900) * DOT;
+            let now = t.ppu.position::<Plain<true>>();
+            for rises in [1, 2, 3, 7, 30, 100] {
+                let until = t.ppu.quiet_until::<Plain<true>>(rises);
+                waits += u32::from(until > now + LINE * DOT && until != NEVER);
+                said.push((t.board.rises.len(), rises as usize, until));
+            }
+            t.run_to(at.min(frame - 20 * DOT));
+        }
+        for (before, rises, until) in said {
+            if let Some(&at) = t.board.rises.get(before + rises - 1) {
+                assert!(at >= until, "rise {rises} at {at}, before {until}: {:#x}", t.ppu.ctrl);
+            }
+        }
+    }
+    assert!(waits > 1000, "{waits}");
 }

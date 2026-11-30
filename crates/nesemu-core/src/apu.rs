@@ -198,6 +198,7 @@ impl Apu {
 
     /// Steps the frame counter up to this moment, without it.
     pub fn run_to(&mut self, at: Clock) {
+        let at = at.max(self.sound.last_bit());
         while self.step_at < at {
             self.play_to(self.step_at);
             self.step_channels(self.step & 1 != 0);
@@ -274,6 +275,8 @@ impl Apu {
                 self.sound.write(address, data);
             }
             0x4003 | 0x4007 | 0x400b | 0x400f => {
+                // A bit that was kept can be later than now. The steps before it are done.
+                self.run_to(0);
                 let apart = self.step_at != now;
                 self.run_to(now + 1);
                 self.lengths[channel].load(data, apart);
@@ -391,7 +394,7 @@ impl Apu {
     /// Plays a bit. It says when that was if it took the last bit and left a byte to be read.
     pub fn play_bit(&mut self) -> Option<Clock> {
         let at = self.dmc_at;
-        if self.dmc.playing.is_some() {
+        if self.dmc.playing.is_some() && !self.sound.keep_bit(at, self.dmc.level) {
             self.run_to(at);
         }
         self.dmc_at += self.dmc.rate;
