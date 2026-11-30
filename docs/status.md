@@ -35,7 +35,7 @@ for this: an agent looked at their pictures.
 | What | Which games it is for |
 |---|---|
 | Sound of VRC7, and Jaleco's speech | [a few, and their other sound is there](hw/apu.md#cartridges-with-sound) |
-| Famicom devices, such as paddles, mats, keyboards and the tablet | [those made for them](hw/input.md#what-is-not-emulated) |
+| Famicom devices, such as paddles, mats, the keyboard's data recorder and the tablet | [those made for them](hw/input.md#what-is-not-emulated) |
 | A barcode reader (Datach), and a microphone (Karaoke Studio) | their games start |
 | A list of wrong headers | [a few games](hw/files.md#when-the-header-is-wrong) |
 | Mapper 185 without a submapper | files in the old format |

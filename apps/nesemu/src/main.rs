@@ -29,6 +29,24 @@ static BUTTONS: [Button; 8] = [
     button("right", "right"),
 ];
 
+/// The keys of the Famicom's keyboard, as [`Input::keys`] has them: eight for each row. They are
+/// where a US keyboard has the same letters and signs, and what it does not have is nearby: `:` is
+/// `'`, `@` is the key before 1, `^` is `=`, the yen sign is the backslash and `_` is the dot
+/// of the numbers at the side. F1 to F8 are 1 to 8 there, and ESC is 0, as some of those keys
+/// are the app's. STOP is End, KANA is Page Down, GRPH is the left Alt key, and CLR HOME is Home.
+#[rustfmt::skip]
+const KEYBOARD: [&str; 72] = [
+    "Numpad8", "Enter", "BracketLeft", "BracketRight", "PageDown", "ShiftRight", "Backslash", "End",
+    "Numpad7", "Backquote", "Quote", "Semicolon", "NumpadDecimal", "Slash", "Minus", "Equal",
+    "Numpad6", "KeyO", "KeyL", "KeyK", "Period", "Comma", "KeyP", "Digit0",
+    "Numpad5", "KeyI", "KeyU", "KeyJ", "KeyM", "KeyN", "Digit9", "Digit8",
+    "Numpad4", "KeyY", "KeyG", "KeyH", "KeyB", "KeyV", "Digit7", "Digit6",
+    "Numpad3", "KeyT", "KeyR", "KeyD", "KeyF", "KeyC", "Digit5", "Digit4",
+    "Numpad2", "KeyW", "KeyS", "KeyA", "KeyX", "KeyZ", "KeyE", "Digit3",
+    "Numpad1", "Numpad0", "KeyQ", "ControlLeft", "ShiftLeft", "AltLeft", "Digit1", "Digit2",
+    "Home", "ArrowUp", "ArrowRight", "ArrowLeft", "ArrowDown", "Space", "Backspace", "Insert",
+];
+
 /// The Power Pad's buttons 1 to 12, by where the keys are: three rows of four, as on the mat.
 const MAT: [&str; 12] = [
     "Digit7",
@@ -70,6 +88,7 @@ static SETTINGS: [Setting; 3] = [
             "Power Pad",
             "Paddle",
             "Four (Famicom)",
+            "Keyboard",
         ]),
         default: 0,
         at_reset: false,
@@ -98,6 +117,9 @@ What is plugged in is what the game's header says, or what the menu says:
   Light gun           the mouse: left button, or right to shoot beside the screen
   Paddle              the mouse, and its left button
   Power Pad           7 8 9 0, U I O P and J K L ; are its three rows
+  Keyboard            your keyboard, where F1 to F8 are 1 to 8 on the number pad, and ESC
+                      is 0 there. STOP is End, KANA Page Down, GRPH left Alt, HOME Home
+                      Keys that are buttons of the controller press those too
   There is no double click while the mouse is one of these.",
     load: |game, settings| Ok(Box::new(Game::load(game, settings)?)),
 };
@@ -121,6 +143,7 @@ fn controllers(value: i32, made_for: Controllers) -> Controllers {
         4 => Controllers::PowerPad,
         5 => Controllers::Paddle,
         6 => Controllers::FamicomFour,
+        7 => Controllers::Keyboard,
         _ => made_for,
     }
 }
@@ -201,11 +224,15 @@ impl Console for Game {
     }
 
     fn keys(&self) -> &'static [&'static str] {
-        &MAT
+        if self.nes.controllers() == Controllers::Keyboard { &KEYBOARD } else { &MAT }
     }
 
-    fn set_keys(&mut self, held: u32) {
-        self.input.mat = held as u16;
+    fn set_keys(&mut self, held: u128) {
+        if self.nes.controllers() == Controllers::Keyboard {
+            self.input.keys = std::array::from_fn(|row| (held >> (8 * row)) as u8);
+        } else {
+            self.input.mat = held as u16;
+        }
     }
 
     fn picture(&self, rgba: &mut Vec<u8>) -> (u32, u32) {
@@ -323,6 +350,19 @@ mod tests {
         let data = |file: &[u8]| Game::load(file, &[0; 3]).unwrap().data();
         assert_eq!(data(&game), game[16..]);
         assert_eq!(data(&other), data(&game));
+    }
+
+    #[test]
+    fn each_key_of_the_keyboard_is_another_one_and_goes_to_its_row() {
+        for (i, key) in KEYBOARD.iter().enumerate() {
+            assert!(!KEYBOARD[..i].contains(key), "{key}");
+        }
+        let mut game = Game::load(&game(), &[0, 7, 0]).unwrap();
+        assert_eq!(game.keys().len(), 72);
+        let at = |key| KEYBOARD.iter().position(|known| *known == key).unwrap();
+        game.set_keys(1 << at("Numpad8") | 1 << at("KeyE") | 1 << at("Insert"));
+        assert_eq!(game.input.keys, [0x01, 0, 0, 0, 0, 0, 0x40, 0, 0x80]);
+        assert_eq!(game.input.mat, 0, "it is not a Power Pad");
     }
 
     #[test]

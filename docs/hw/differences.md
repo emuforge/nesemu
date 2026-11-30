@@ -95,3 +95,23 @@ that a part of it has to be refined. **Games did not show which side is right:**
 | How often MMC5 steps its envelopes | as on the base, 240 times a second. Pictures of the chip look more like every 7,424 cycles, and nobody has measured it |
 | How the name tables start on a board that chooses them | side by side, as on the base when its list of games says nothing. For games that are not in its list, the base uses the header |
 | Whether PAL and Dendy make [two reads of `$2007` in a row](regions.md) one | what the base does: they do not |
+
+## Boards that the base does not have
+
+Mappers [290](https://www.nesdev.org/wiki/NES_2.0_Mapper_290),
+[299](https://www.nesdev.org/wiki/NES_2.0_Mapper_299),
+[533](https://www.nesdev.org/wiki/NES_2.0_Mapper_533),
+[553](https://www.nesdev.org/wiki/NES_2.0_Mapper_553) and
+[558](https://www.nesdev.org/wiki/NES_2.0_Mapper_558) are written from their pages, as the base
+refuses them. Each of their seven games was seen past its title. Not known, or
+not seen in a game:
+
+- **290 and 299:** what they start with. Here it is as if 0 was written.
+- **290:** what is at `$C000` when a game has 16 KiB. Here it is what is at `$8000`.
+- **533:** on hardware, the program and the latch can disagree when it is read, and the game tries
+  again up to ten times. Here the latch always wins. Which bit is read where follows from a diagram.
+- **558:** what the other bits of `$5500` are. Here they are 0. Writing the 93C66 takes no time, and
+  its other commands are as they commonly are for this chip. No game's save was tried.
+
+**The keyboard can be turned off** by what is written to `$4016`, and then its keys are read as
+0. The base does not do that. [The hardware does](https://www.nesdev.org/wiki/Family_BASIC_Keyboard).

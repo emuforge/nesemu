@@ -120,6 +120,11 @@ unlicensed games from Asia have one of them.
 | 228 | *Action 52* and *Cheetahmen II* | the address has nearly all of its bits. Own name tables |
 | 232 | Codemasters BF9096 | games of four in one. Two bits choose which 64 KiB they have. Submapper 1 has those bits the other way around |
 | 234 | D-1012 of the *Maxi 15* cartridges | **what the program reads at a register is what the register gets.** A bit chooses ROMs 3 and 4. The one that turns them off is not here. Own name tables |
+| 290 | NTD-03 of *Asder 20-in-1* | the address has all of its bits. Own name tables. [Not in the base](differences.md#boards-that-the-base-does-not-have) |
+| 299 | TXC's MGC-023, a 4-in-1 or 6-in-1 | own name tables. Not in the base |
+| 533 | Sachen 3014 | what was written last is read in four bits of `$E000-$EFFF`. Bus conflicts in writes. Not in the base |
+| 553 | Sachen 3013 | NROM with 16 KiB of program, and `$3A` in all of `$8000-$BFFF`. Not in the base |
+| 558 | YC-03-09 | 32 KiB of program at a time. A header with 512 bytes of memory has them in a 93C66, and others have memory at `$6000`. Not in the base |
 
 ## 547
 

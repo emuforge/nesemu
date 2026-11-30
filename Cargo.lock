@@ -579,7 +579,7 @@ checksum = "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
 [[package]]
 name = "forge-app"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=082ff451c4c744c88e7a85ed3c4864eea5451f61#082ff451c4c744c88e7a85ed3c4864eea5451f61"
+source = "git+https://github.com/emuforge/forge?rev=cc155af01ee1c84ccda891aa2f9da619efa4aaca#cc155af01ee1c84ccda891aa2f9da619efa4aaca"
 dependencies = [
  "cpal",
  "forge-disc",
@@ -599,7 +599,7 @@ dependencies = [
 [[package]]
 name = "forge-disc"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=082ff451c4c744c88e7a85ed3c4864eea5451f61#082ff451c4c744c88e7a85ed3c4864eea5451f61"
+source = "git+https://github.com/emuforge/forge?rev=cc155af01ee1c84ccda891aa2f9da619efa4aaca#cc155af01ee1c84ccda891aa2f9da619efa4aaca"
 dependencies = [
  "chd",
  "crc32fast",
@@ -610,7 +610,7 @@ dependencies = [
 [[package]]
 name = "forge-lab"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=082ff451c4c744c88e7a85ed3c4864eea5451f61#082ff451c4c744c88e7a85ed3c4864eea5451f61"
+source = "git+https://github.com/emuforge/forge?rev=cc155af01ee1c84ccda891aa2f9da619efa4aaca#cc155af01ee1c84ccda891aa2f9da619efa4aaca"
 dependencies = [
  "serde",
  "serde_json",
@@ -620,12 +620,12 @@ dependencies = [
 [[package]]
 name = "forge-menu"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=082ff451c4c744c88e7a85ed3c4864eea5451f61#082ff451c4c744c88e7a85ed3c4864eea5451f61"
+source = "git+https://github.com/emuforge/forge?rev=cc155af01ee1c84ccda891aa2f9da619efa4aaca#cc155af01ee1c84ccda891aa2f9da619efa4aaca"
 
 [[package]]
 name = "forge-state"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=082ff451c4c744c88e7a85ed3c4864eea5451f61#082ff451c4c744c88e7a85ed3c4864eea5451f61"
+source = "git+https://github.com/emuforge/forge?rev=cc155af01ee1c84ccda891aa2f9da619efa4aaca#cc155af01ee1c84ccda891aa2f9da619efa4aaca"
 
 [[package]]
 name = "futures"

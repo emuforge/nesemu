@@ -12,6 +12,7 @@ are two standard controllers, unless the game [is for four players](#four-player
 | Two controllers for each player | `$1C` | four controllers are used, which is not right for each game |
 | Light gun (Zapper), in the second port | `$08` | done, with the mouse |
 | Power Pad, sides A and B | `$0B`, `$0C` | done, with the keyboard |
+| Family BASIC keyboard | `$23` | done, without its data recorder. *Family BASIC* and *Playbox BASIC* stay on one colour without it. In *Family BASIC*, letters, digits, Space, Return and F1 were tried. Player one's buttons are read beside it |
 | Paddle (Vaus) for the NES, in the second port | `$0F` | done, with the mouse |
 
 The D-pad cannot be pressed on two opposite sides at once, as on a real one: then
@@ -65,7 +66,7 @@ them nobody has proved it.**
 | Bandai Hyper Shot (`$0A`) | *Space Shadow* |
 | Oeka Kids tablet (`$17`) | both *Oeka Kids* games |
 | *Crazy Climber*'s own controller (`$1C`) | *Crazy Climber*. The first bytes that differ are of buttons, so this is the likely cause and not a proven one |
-| Family BASIC keyboard (`$23`) | the *Family BASIC* cartridges, which show one colour. Why is not known |
+| Data recorder, with the keyboard | *Family BASIC*, to save programs |
 | The Miracle Piano, and others | |
 
 These are in the cartridge, and not here either: the Datach's barcode reader, and

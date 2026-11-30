@@ -75,7 +75,15 @@ fn input(since: u32, second_half: bool) -> Input {
         mat: if pressed { 0b0110 } else { 0 },
         paddle: 104,
         paddle_button: pressed,
+        keys: typed(buttons & START != 0, pressed),
     }
+}
+
+/// The keys Return and Space of the Famicom's keyboard.
+fn typed(enter: bool, space: bool) -> [u8; 9] {
+    let mut keys = [0; 9];
+    (keys[0], keys[8]) = (u8::from(enter) << 1, u8::from(space) << 5);
+    keys
 }
 
 /// The same button on everything that can be plugged in. A light gun points at another side of the
@@ -89,6 +97,7 @@ fn held(buttons: u8, second: bool) -> Input {
         mat: if second { 0b1000 } else { 0b0001 },
         paddle: if second { 176 } else { 32 },
         paddle_button: true,
+        keys: typed(second, !second),
     }
 }
 
