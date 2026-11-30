@@ -5,11 +5,11 @@ next.
 
 ## What works
 
-- **The console:** NTSC, PAL and Dendy, with all instructions, a picture that is drawn dot
-  by dot, and all five channels of sound. All 147 tests of AccuracyCoin (commit
+- **The console:** NTSC, PAL and Dendy, with all instructions, a picture that is as
+  drawn dot by dot ([and fast](performance.md)), and all five channels of sound. All 147 tests of AccuracyCoin (commit
   `fa5e1346`) pass, as on the base. They are for NTSC and mapper 0.
-- **Games:** [83 mappers](hw/mappers.md). They are all that the lab's list of releases has,
-  and some of unlicensed games. Some of their boards lack sound or a device, as below.
+- **Games:** [83 mappers](hw/mappers.md). They are all that the licensed games in the lab's list have,
+  and those of many unlicensed ones. Other unlicensed games do not start. Some of their boards lack sound or a device, as below.
 - **Controllers:** two, [four with the NES's or the Famicom's
   adapter](hw/input.md#four-players), a light gun, a Power Pad and a paddle: what the
   header says, or what the menu says.
@@ -38,7 +38,7 @@ emuforge.org. **A game that started there was not played by anybody.**
 | A list of wrong headers | [a few games](hw/files.md#when-the-header-is-wrong) |
 | Mapper 185 without a submapper | files in the old format |
 | Disk games and other file formats, and files without a header | all of them |
-| Fast picture code, rewind, and builds for anything but Linux on x86-64 | |
+| Rewind, and builds for anything but Linux on x86-64 | |
 
 **Some differences from the base are not explained,** and some things that the
 hardware does are not known. Both are with
@@ -56,7 +56,7 @@ and what is missing here. Take a row out when a test shows that it is kept.
 | 3. Stands alone, steps aside | the app is the only mode |
 | 4. Button mapping | the menu can change every button, but the mapping is the app's own (`controls.txt`), and is the same for all games, gamepads and players |
 | 5. The base and settings | parts of the base ([Features](features.md)). The list of settings is the app's, and no front end can read it |
-| 8. Pure and lean | it contains no extras. There is no speed standard, and no command that measures it. There is no fast picture code |
+| 8. Pure and lean | it contains no extras. There is no speed standard, and no command that measures it |
 | 9. Proof | the lab (`apps/nesemu-lab`) has no movies and no live sessions, and the accuracy run is not in CI |
 
 Commandments 6, 7 and 10 are followed so far, and have to stay so.

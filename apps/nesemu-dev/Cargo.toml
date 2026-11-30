@@ -1,0 +1,21 @@
+[package]
+name = "nesemu-dev"
+description = "Runs nesemu's core for developers: to time it, and to compare builds frame by frame."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# Each line that is drawn at once is also drawn dot by dot, and has to be the same.
+shadow = ["nesemu-core/shadow"]
+
+[dependencies]
+nesemu-core = { path = "../../crates/nesemu-core" }
+forge-app = { git = "https://github.com/emuforge/forge", rev = "8b680d373028013a6adcc33adb57c4b67ca8dcf5" }

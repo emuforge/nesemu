@@ -14,6 +14,7 @@
 # Design
 
 - [Architecture](architecture.md)
+- [Performance](performance.md)
 - [Savestates](savestates.md)
 - [Adding a board](adding-a-board.md)
 

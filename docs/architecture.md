@@ -35,8 +35,10 @@ processor is 12 of them and a dot of the picture is 4. On PAL they are 16 and
 
 **The processor goes first, and the rest catches up.** The PPU stands still until
 something could see it: a read or write of its registers, a change of the banks that
-it sees, or the frame's end. It then runs dot by dot to that moment. This is the
-base's model, and `cpu.rs` follows it access by access, as what matters is *when* in
+it sees, or the frame's end. It then runs to that moment, a whole line at once where
+nothing can be seen within it, and otherwise dot by dot. **Several things can let the
+processor go on for longer** ([Performance](performance.md)), and none changes what
+it sees. This is the base's model, and `cpu.rs` follows it access by access, as what matters is *when* in
 an instruction each access happens.
 
 **Catching up too often is wrong too.** Games can differ when the PPU catches up at
@@ -52,9 +54,19 @@ own, with direct calls. Constants of the `Board` trait turn on what only some ne
 
 | Constant | For boards that | Example |
 |---|---|---|
-| `WATCHES` | see the PPU's addresses, so that it keeps up after each instruction | MMC3 |
+| `WATCHES` | see the PPU's addresses. Without `LINES`, the PPU keeps up after each instruction | Oeka Kids |
+| `LINES` | watch them only to count when line 12 rises, and say how many more times it has to (`rises_left`) | MMC3 |
 | `COUNTS` | count the processor's cycles | FME-7, VRC4 |
+| `TIMED` | count cycles, and say when they can interrupt (`interrupts_from`). Without it, they count after each instruction | FME-7, VRC4 |
 | `SEES_PPU` | have to know what the PPU is doing | MMC5 |
+| `STEADY` | change nothing when patterns and name tables are read, and can say where they are | most boards |
+| `KEYED` | are `STEADY`, and say which banks a line comes from, so that it can be kept | most boards, but not Namco 163 |
+| `PLAIN` | are `STEADY`, change nothing when the program is read, and need nothing after each instruction | most boards |
+
+**A new board is right first.** `Banked` sets the last three when its mapper has no
+`READS` and, if it watches the PPU, has `LINES`. It sets `TIMED` with `COUNTS`, where the
+default time is now, and so after each instruction. **A time that is too early only costs time,
+and one that is too late is a fault.**
 
 Most boards only switch banks. They are a `Mapper` in `Banked<M>`, which has the
 memory, the banks, the name tables and the battery. Namco 163, MMC5, NROM and QTa do

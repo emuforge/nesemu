@@ -25,12 +25,27 @@ Linux. With `--frames`, it says how long it took, how often it was late, and how
 often there was too little sound. For unattended runs, use `--volume 0` and a
 data folder of their own.
 
-`tools/check.sh` also needs two tools:
+`tools/check.sh` also needs Python 3 and two tools:
 
 ```
 cargo install --locked cargo-deny
 cargo install --locked --git https://github.com/emuforge/forge forge-docs
 ```
+
+## Tools
+
+| Tool | What it is for |
+|---|---|
+| `nesemu-dev` (`apps/nesemu-dev`) | runs the core without a window: times it, writes hashes of each frame, loads states in the middle, measures a search's loop, and saves pictures. `nesemu-dev` without arguments has its commands |
+| [`tools/accuracycoin.py`](../tools/accuracycoin.py) | runs AccuracyCoin, and says which tests fail |
+| [`tools/movies.py`](../tools/movies.py) | converts TAS movies (FM2, FM3, BK2, FCM, FMV and Chimera), and finds your game for each by its hash |
+| forge's [`tools/builds.py`](https://github.com/emuforge/forge/blob/main/tools/builds.py) | compares two builds of `nesemu-dev` frame by frame, or times them. It works for any emulator that has such a program |
+| `--features shadow` | compares the fast picture code with the exact one in any game |
+
+[After a change for speed](testing.md#after-a-change-for-speed) has how they are used
+together. The searches for tool-assisted runs that `nesemu-dev search` measures use
+`Nes::set_headless`, `Nes::load_own` and `Nes::save_to`. **A D-pad lets go of both
+opposite directions when they are held together,** and some such runs need that.
 
 ## This documentation
 

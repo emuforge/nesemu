@@ -1160,6 +1160,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "nesemu-dev"
+version = "0.1.0"
+dependencies = [
+ "forge-app",
+ "nesemu-core",
+]
+
+[[package]]
 name = "nesemu-lab"
 version = "0.1.0"
 dependencies = [

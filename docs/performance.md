@@ -1,0 +1,111 @@
+# Performance
+
+nesemu does as little as it can for each frame, **and what it puts out is the same
+to the last bit.** It is not a trade of accuracy for speed. Each shortcut is taken
+only while nothing could see it, and otherwise the exact code runs. A shortcut that
+changes a byte of memory, a dot, a sample or a savestate is a fault, however fast it is.
+
+It is all safe Rust (`#![forbid(unsafe_code)]`), with no generated machine code. No
+shortcut knows any game, and none needs a special kind of CPU or a setting.
+
+## The idea
+
+**Find out when something can next be seen, and do nothing exactly until then.** An
+emulator that is exact usually keeps every part in step all the time. Here, each part
+says how long it can be left alone. That time can be too early, which only costs
+time. **It is never too late.** What a game does can make it earlier, and then it is
+found again.
+
+## The picture
+
+| What is done | Why the result is the same |
+|---|---|
+| **A whole line is drawn at once,** 8 dots at a time in one 64-bit number, when nothing stops within it | Nothing can be seen or changed in between. If anything is unusual, the line is drawn dot by dot. The sum that makes 8 dots was checked for all 262,144 inputs |
+| **The rest of the line too:** fetching sprites and the next line's first tiles | The same. Every value that is left on the bus or in a register is what the exact code leaves |
+| **Sprites are put into lines once** for each time that the picture catches up | Nothing can change the list of sprites in between. A line with 8 or more takes the exact search, with the chip's faults |
+| **Name tables and pattern banks are found once a line** | They cannot change in a line that is drawn at once. It is only for boards where reading changes nothing |
+| **A line that is as it was in the last frame is kept** | Its scroll, tiles, banks, sprites and settings are the same. Rows of name tables, banks of patterns and the colours each know when they last changed. A hit of sprite 0 is kept with it. Loading a state forgets all lines |
+
+## Time
+
+| What is done | Why the result is the same |
+|---|---|
+| **A game with MMC3's counter runs ahead** until just before its earliest possible interrupt. The PPU used to catch up after each instruction | The counter says how many more counts it needs. Counts come only when address line 12 rises at least 16 dots after it last did, so there is a limit for each line. It has one for tall sprites in both tables too. A write that matters finds it again. Near the frame's end the PPU keeps up as before, since the NMI and a shorter frame can be seen there |
+| **Chips that count cycles** say which cycle interrupts, and count all the cycles before it with one sum | Each register catches the counter up before it changes. VRC's counter of lines has a formula: `(dots + 3 * cycles) / 341` |
+| **Reading `$2002` does not make the picture catch up** while none of its flags can change | Sprite 0 is only hit in lines after those that find it, and not left of its place. Too many sprites need a line with 8. Vertical blanking comes at the end. The exact code takes over 40 dots earlier. Clearing the flag, the write toggle and the old bits that fade are exact |
+
+## The processor
+
+| What is done | Why the result is the same |
+|---|---|
+| **A loop that waits is passed at once,** whatever is in it | When the processor goes back in the program, all its registers and flags are the same as the last time, and nothing else happened: no device, no change of memory and no interrupt. The same would happen until the next event, and the last time around is always run. Reads of `$2002` can be in it, as above |
+| **An instruction's bytes are read together,** with one look at the bank | Reading the program changes nothing on these boards, and a write that changes a bank comes last. What is in RAM, or goes past the end of a bank, is read byte by byte |
+
+That last one is small, and made whole frames about a fifth faster. It replaced a
+table of decoded instructions, which needed 192 KB and was no faster where both were
+tried. Most of that table's gain came from **keeping an instruction's bytes in the
+computer's registers,** and not from decoding them early. Looking for events after
+groups of instructions, and not after each one, gave about 1%. It was left out.
+
+## Sound and states
+
+| What is done | Why the result is the same |
+|---|---|
+| **Sound goes from change to change.** Most samples have no change in them | The weights, the filter and their whole numbers are the same. Silent noise makes up to 56 steps with one formula, which a test compares with single steps |
+| **States are copied in blocks,** into memory that is used again | The bytes are the same. This is forge's, for all emulators |
+| **Frames can run without a picture or sound** (`Nes::set_headless`), for programs that try many inputs | All that a game can see is the same |
+
+## Which boards get what
+
+Each board says what it needs with constants
+([Architecture](architecture.md#boards)), so a new board starts exact, and gets a
+shortcut once its constants say that this is safe. In the licensed games of the lab's
+list, 98% of the files get all of the above, but for one: Namco 163 keeps no lines.
+
+| Board | What it does not get |
+|---|---|
+| MMC5 and QTa (547) | nearly all of it: they have to know what the PPU does |
+| MMC2, MMC4 and Sunsoft-4 | passed waits, bytes read together, and what is found or kept for each line. Reading can change their banks |
+| Maxi 15 (234) and Oeka Kids (96) | the same. Oeka Kids also watches the PPU, so it draws no whole lines |
+| every board on a Dendy | they share code, which knows less of each board. Those that watch the PPU stay exact |
+
+## How it is known to be the same
+
+**Being fast is easy, and being exact as well is the work.** So each change is
+compared with the core from before it. [Testing](testing.md#after-a-change-for-speed)
+has the commands and the results.
+
+1. **Each frame's memory, picture, sound and savestate** have to be the same as from
+   the older core, in whole games.
+2. **Every line that is drawn at once is also drawn dot by dot in the core's tests,**
+   and all that the PPU saves has to be the same. With the `shadow` feature, that can
+   be done in any game. It is off in every build that is published or measured.
+3. **Times that are found ahead have tests of their own.** With random sprites and
+   settings, `$2002` never changes and line 12 never rises too often before them. RAMBO-1's
+   counter has the same kind of test. Games alone do not show this: in a trial, a
+   fault in the rule for too many sprites changed nothing in 340 runs of games and 25
+   movies.
+4. **States are loaded in the middle of games,** after something else was drawn.
+
+## What was tried and is not here
+
+| What | What happened |
+|---|---|
+| Choosing colours with masks, for the compiler to vectorize | slower |
+| AVX2 instructions to look colours up | about 11% faster in one test. They need `unsafe` and a newer CPU |
+| Link-time optimization over all crates | slightly slower |
+| Compiling a game's program to machine code (a recompiler) | in one game, about a quarter less time than before waits of all kinds were passed, and half as much without a picture. Everyone would have to compile their own games, as the result contains them. Timing has to be exact for each access all the same |
+| Looking colours up on the graphics card | about 0.2% of one CPU core at 60 frames a second, and slower when OpenGL runs in software |
+| Running many copies of a game in lockstep, with vector instructions | an estimate of at most 1.6 times as fast for a whole frame. Each copy needs its own PPU |
+
+## Looking for more
+
+- **Use whole movies of games, and not a title screen:** a title screen often does
+  little but wait. Look at pictures to see that the movie still plays the game.
+- **Count before you build:** how many instructions are in waits, how many lines did
+  not change, how many samples have no change. Counts do not depend on what else the
+  computer does, as times do.
+- **Compare times only with the version before, on the same quiet computer,** with
+  both versions in turns. Differences of one or two percent are noise.
+- **Find out why something is faster.** The first reason that comes to mind can be
+  wrong, as it was for the table of decoded instructions above.

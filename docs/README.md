@@ -15,6 +15,7 @@ each game did.
 - [Development](development.md): build, run and check it
 - [Testing](testing.md): what each test can show, and what it cannot
 - [Architecture](architecture.md): how the core keeps time, and how boards fit in
+- [Performance](performance.md): how it uses little of the CPU, and stays exact
 - [Adding a board](adding-a-board.md): from its documentation to its games
 - [Cartridges by mapper](hw/mappers.md): every board that is here, and what it lacks
 
