@@ -2,11 +2,11 @@
 
 use std::path::{Path, PathBuf};
 
-use forge_lab::picture::Print;
+use forge_lab::picture::{Control, Print};
 use forge_lab::report::Outcome;
 use jpeg_encoder::{ColorType, Encoder, SamplingFactor};
 use nesemu_core::board::LoadError;
-use nesemu_core::console;
+use nesemu_core::console::{self, Nes};
 use nesemu_core::input::Input;
 use nesemu_core::palette;
 use nesemu_core::ppu::{HEIGHT, WIDTH};
@@ -24,13 +24,25 @@ const PRINT: (usize, usize) = (32, 24);
 /// Pictures are a bonus, so they are small. The site makes smaller ones of them.
 const QUALITY: u8 = 80;
 
+/// How often the controls are measured, and for how long something is held, in frames.
+const MEASURE_EVERY: u32 = 300;
+const HOLD: u32 = 60;
+/// How many dots have to change for a measurement: more than a counter's last digit.
+const CHANGED: usize = 32;
+
 /// The middle of the picture, for a light gun.
 const MIDDLE: (u8, u8) = ((WIDTH / 2) as u8, (HEIGHT / 2) as u8);
 
 const A: u8 = 0x01;
 const B: u8 = 0x02;
 const START: u8 = 0x08;
+const UP: u8 = 0x10;
+const DOWN: u8 = 0x20;
+const LEFT: u8 = 0x40;
 const RIGHT: u8 = 0x80;
+
+/// The pairs of different inputs that are measured, those that tell the most first.
+const PAIRS: [[u8; 2]; 3] = [[LEFT, RIGHT], [UP, DOWN], [A, START]];
 
 /// Why a game cannot be started. A published cause has no numbers of their own, so the
 /// mapper's is a part of a word.
@@ -66,6 +78,56 @@ fn input(since: u32, second_half: bool) -> Input {
     }
 }
 
+/// The same button on everything that can be plugged in. A light gun points at another side of the
+/// picture, a paddle is turned to its end, and a Power Pad has another button.
+fn held(buttons: u8, second: bool) -> Input {
+    let (x, _) = MIDDLE;
+    Input {
+        pads: [buttons, 0, 0, 0],
+        aim: Some((if second { x + x / 2 } else { x / 2 }, MIDDLE.1)),
+        trigger: true,
+        mat: if second { 0b1000 } else { 0b0001 },
+        paddle: if second { 176 } else { 32 },
+        paddle_button: true,
+    }
+}
+
+/// Goes on from one state without input, and with each of two. `other` is a console with the same
+/// game. The console does the same each time, so whatever differs is what the input did: the noise
+/// is measured as anywhere, and is 0. Only the dots that are not the same in all of them are
+/// compared, as a small thing that moves is not much of a whole picture.
+fn measure(other: &mut dyn Nes, state: &[u8], pair: [u8; 2]) -> Option<Control> {
+    let idle = Input { paddle: 104, ..Input::default() };
+    let mut pictures = Vec::with_capacity(6);
+    for input in [idle, held(pair[0], false), held(pair[1], true)] {
+        for _ in 0..2 {
+            other.load(state).ok()?;
+            (0..HOLD).for_each(|_| other.run_frame(input));
+            pictures.push(other.picture().to_vec());
+        }
+    }
+    let same = |dot: &usize| pictures.iter().all(|picture| picture[*dot] == pictures[0][*dot]);
+    let changed: Vec<usize> = (0..WIDTH * HEIGHT).filter(|dot| !same(dot)).collect();
+    if changed.len() < CHANGED {
+        return None;
+    }
+    let colors = palette::colors();
+    let print = |picture: &Vec<u16>| {
+        let dots = changed.iter().flat_map(|&dot| {
+            let [r, g, b] = colors[usize::from(picture[dot] & 511)];
+            [r, g, b, 0xff]
+        });
+        Print::from_rgba(changed.len() as u32, 1, &dots.collect::<Vec<u8>>())
+    };
+    let prints = pictures.iter().map(print).collect::<Option<Vec<_>>>()?;
+    Control::measure(&prints[..2], &prints[2..4], &prints[4..])
+}
+
+/// The picture where the controls were measured, for whoever looks whether that was the game.
+pub fn measured(folder: &Path) -> PathBuf {
+    folder.join("control.jpg")
+}
+
 fn print_of(rgb: &[u8]) -> Option<Print> {
     let (columns, rows) = PRINT;
     let (w, h) = (WIDTH / columns, HEIGHT / rows);
@@ -81,6 +143,12 @@ fn print_of(rgb: &[u8]) -> Option<Print> {
         small.push(0xff);
     }
     Print::from_rgba(columns as u32, rows as u32, &small)
+}
+
+/// The picture's colours, three bytes for each dot.
+fn rgb_of(nes: &dyn Nes) -> Vec<u8> {
+    let colors = palette::colors();
+    nes.picture().iter().flat_map(|&dot| colors[usize::from(dot & 511)]).collect()
 }
 
 fn scene(folder: &Path, n: usize) -> PathBuf {
@@ -111,11 +179,14 @@ pub fn play(game: &[u8], seconds: u64, folder: &Path, record: &mut Record) -> Re
             return Ok(());
         }
     };
-    let colors = palette::colors();
-    let mut rgb = vec![0; WIDTH * HEIGHT * 3];
+    let mut rgb;
     let (mut seen, mut first) = (Vec::<Print>::new(), None);
     let rate = nes.rate();
     let frames = (seconds as f64 * rate) as u32;
+    let mut other = console::load(game, 0).map_err(|why| why.to_string())?;
+    // The best pair that was proven. Of the same pair the last counts, as it is the most likely
+    // to be in the game.
+    let mut best = PAIRS.len();
     record.outcome = Outcome::Running;
     for frame in 1..=frames {
         let since = first.map_or(0, |first| frame - first);
@@ -126,12 +197,21 @@ pub fn play(game: &[u8], seconds: u64, folder: &Path, record: &mut Record) -> Re
             record.why = "an instruction stopped the processor".into();
             break;
         }
+        if since >= 240 && frame.is_multiple_of(MEASURE_EVERY) && frame + HOLD <= frames {
+            let state = nes.save();
+            let tried = PAIRS.iter().take(best + 1).enumerate();
+            let found = tried
+                .filter_map(|(n, &pair)| Some((n, measure(&mut *other, &state, pair)?)))
+                .find(|(_, control)| control.proven());
+            if let Some((n, control)) = found {
+                (best, record.control) = (n, Some(control));
+                write_picture(&measured(folder), &rgb_of(&*nes))?;
+            }
+        }
         if !frame.is_multiple_of(LOOK_EVERY) {
             continue;
         }
-        for (out, &dot) in rgb.as_chunks_mut::<3>().0.iter_mut().zip(nes.picture()) {
-            *out = colors[usize::from(dot & 511)];
-        }
+        rgb = rgb_of(&*nes);
         let Some(print) = print_of(&rgb).filter(|print| !print.is_blank()) else { continue };
         if first.is_none() {
             first = Some(frame);
@@ -146,9 +226,7 @@ pub fn play(game: &[u8], seconds: u64, folder: &Path, record: &mut Record) -> Re
     }
     // One colour is no picture, and the stage says so. It is still what the game shows.
     if seen.is_empty() && frames != 0 {
-        for (out, &dot) in rgb.as_chunks_mut::<3>().0.iter_mut().zip(nes.picture()) {
-            *out = colors[usize::from(dot & 511)];
-        }
+        rgb = rgb_of(&*nes);
         write_picture(&scene(folder, 0), &rgb)?;
     }
     record.scenes = u32::try_from(seen.len()).unwrap_or(u32::MAX);
@@ -192,6 +270,42 @@ mod tests {
         assert_eq!((run.outcome, run.stage, kept), (Outcome::Running, Stage::Nothing, 1));
         assert_eq!(run.scenes, 0);
         assert!((1.9..=2.0).contains(&run.seconds));
+    }
+
+    /// What holding left and right does in this game.
+    fn controls(game: &[u8]) -> Option<Control> {
+        let load = || console::load(game, 0).unwrap();
+        let (mut nes, mut other) = (load(), load());
+        (0..10).for_each(|_| nes.run_frame(Input::default()));
+        (0..7).for_each(|_| other.run_frame(Input { pads: [A, 0, 0, 0], ..Input::default() }));
+        measure(&mut *other, &nes.save(), PAIRS[0])
+    }
+
+    #[test]
+    fn a_game_that_shows_what_is_held_responds_and_one_that_does_not_look_does_not() {
+        // It reads the controller into $00, and shows that number's colour on the whole picture.
+        let shows = [
+            0xa9, 0x01, 0x8d, 0x16, 0x40, 0xa9, 0x00, 0x8d, 0x16, 0x40, // strobes
+            0xa2, 0x08, 0xad, 0x16, 0x40, 0x4a, 0x26, 0x00, 0xca, 0xd0, 0xf7, // reads
+            0xad, 0x02, 0x20, 0xa9, 0x3f, 0x8d, 0x06, 0x20, 0xa9, 0x00, 0x8d, 0x06, 0x20, //
+            0xa5, 0x00, 0x29, 0x3f, 0x8d, 0x07, 0x20, // the colour
+            0xa9, 0x3f, 0x8d, 0x06, 0x20, 0xa9, 0x00, 0x8d, 0x06, 0x20, // shows it
+            0x4c, 0x00, 0xc0,
+        ];
+        let control = controls(&game(&shows, 0)).expect("the picture changes");
+        assert!(control.proven() && control.noise == 0.0, "{control:?}");
+        assert_eq!(controls(&game(&[0x4c, 0x00, 0xc0], 0)), None);
+    }
+
+    #[test]
+    fn a_colour_that_changes_by_itself_is_not_an_answer() {
+        // Each time around, the colour is another one, whatever is held.
+        let changes = [
+            0xe6, 0x00, 0xad, 0x02, 0x20, 0xa9, 0x3f, 0x8d, 0x06, 0x20, 0xa9, 0x00, 0x8d, 0x06,
+            0x20, 0xa5, 0x00, 0x8d, 0x07, 0x20, 0xa9, 0x3f, 0x8d, 0x06, 0x20, 0xa9, 0x00, 0x8d,
+            0x06, 0x20, 0x4c, 0x00, 0xc0,
+        ];
+        assert_eq!(controls(&game(&changes, 0)), None);
     }
 
     #[test]

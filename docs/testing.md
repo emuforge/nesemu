@@ -9,7 +9,7 @@ No one test shows that a game is right. Each shows something else:
 | an older build | that a change did not change what games do | that the older build was right |
 | the base | that a whole game does the same as on Nestopia | which one is right when they differ, or that both are |
 | `states` | that a game goes on from a state as it would have | that the game was right before |
-| the lab | that a game started and showed a picture | that it can be played |
+| the lab | that a game showed a picture, and that its controls change it | that it can be played to its end, without a movie that does that |
 | a person | that a game can be played | what they did not try |
 
 ## Before every push

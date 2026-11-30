@@ -4,7 +4,8 @@
 use std::path::{Path, PathBuf};
 
 use forge_lab::batch::tenths;
-use forge_lab::data::Run;
+use forge_lab::data::{Movie, Run};
+use forge_lab::picture::Control;
 use forge_lab::report::{Outcome, Stage, Who, signature, today};
 use serde::{Deserialize, Serialize};
 
@@ -33,6 +34,15 @@ pub struct Record {
     pub first_picture: Option<f64>,
     /// How many clearly different pictures were seen.
     pub scenes: u32,
+    /// What its controls did, where they did the most that can be played.
+    #[serde(default)]
+    pub control: Option<Control>,
+    /// Who saw that the controls were measured in its game, or saw its ending.
+    #[serde(default)]
+    pub vouched: Option<Who>,
+    /// The movie that ran it to its end.
+    #[serde(default)]
+    pub movie: Option<Movie>,
 }
 
 impl Record {
@@ -50,6 +60,9 @@ impl Record {
             seconds: 0.0,
             first_picture: None,
             scenes: 0,
+            control: None,
+            vouched: None,
+            movie: None,
         }
     }
 
@@ -71,21 +84,34 @@ impl Record {
         std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))
     }
 
+    /// How far it got. Each stage needs its evidence, as forge checks too.
+    fn stage(&self) -> Stage {
+        match (&self.movie, self.control.filter(Control::proven), self.vouched) {
+            (Some(_), _, Some(_)) => Stage::Playable,
+            (_, Some(_), Some(_)) => Stage::InGame,
+            (_, Some(_), None) => Stage::Responds,
+            _ if self.first_picture.is_some() => Stage::Picture,
+            _ => Stage::Nothing,
+        }
+    }
+
     /// The run to publish.
     pub fn run(&self) -> Run {
+        let stage = self.stage();
         Run {
             title: self.id.clone(),
             release: self.release.clone(),
             backend: "interpreter".into(),
             method: Who::Unattended,
-            stage: if self.first_picture.is_some() { Stage::Picture } else { Stage::Nothing },
+            stage,
             outcome: self.outcome,
             reason: signature(&self.why),
             seconds: tenths(self.seconds),
             first_picture: self.first_picture.map(tenths),
             scenes: self.scenes,
-            control: None,
-            vouched: None,
+            control: self.control,
+            vouched: self.vouched.filter(|_| stage >= Stage::InGame),
+            movie: self.movie.clone().filter(|_| stage == Stage::Playable),
             pictures: 0,
         }
     }

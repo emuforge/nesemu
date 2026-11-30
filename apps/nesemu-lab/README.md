@@ -47,13 +47,23 @@ end early when the machine is far too slow.
 
 | Outcome | What happened |
 |---|---|
-| `running` | it still ran at the end. That is all it says: the game can be wrong in many ways, or stay on its first screen |
+| `running` | it still ran at the end |
 | `boot-error` | it could not be started, such as for a board that is not emulated: `mapper16` |
 | `fatal` | an instruction stopped the processor |
 | `crashed`, `hung` | the emulator failed |
 
-**No run says that a game can be played.** With nobody looking, it never says more
-than that there was a picture. It measures no speed.
+It measures no speed. **How far a game got is a stage, and each one has its evidence:**
+
+| Stage | What shows it |
+|---|---|
+| `picture` | it showed a picture |
+| `responds` | **the controls change the picture.** Every five seconds, the lab goes on from the same state for one second without input, and with each of two. The console always does the same, so whatever differs is what the input did. It tries left and right first, then up and down, and then A and Start. Other devices that are plugged in get two different inputs too. Only the dots that are not the same in all runs are compared, and forge decides whether that is a proof. It can be in a menu |
+| `in-game` | the same, and an agent or a person saw that it was measured in the game. The lab keeps that picture as `control.jpg` |
+| `playable` | **it was run to its end by a movie, and an agent or a person saw that ending.** Its authors, license and link are in the result, as its license asks for that. It can still have faults |
+
+What was seen is noted with `nesemu-lab vouch FILE --by agent`, before `pack`. A run
+that proves nothing can still be of a game that works: it can have been in a demo or
+a story, or its first scene can need something else.
 
 A folder of `--out` (`local/lab`) has a run's record and its pictures, and nothing of
 the file that the game was in. `pack` writes what is to be published: the results,
