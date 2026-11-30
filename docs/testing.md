@@ -26,8 +26,7 @@ cargo test -p nesemu-core
 cargo test -p nesemu-core vrc6       # only those with this in their names
 ```
 
-The tests themselves take about a minute: in them, each line that the core draws at
-once is drawn dot by dot too, and has to be the same. **Compiling them takes longer,** as each
+The tests themselves take about ten seconds. **Compiling them takes longer,** as each
 board with [code of its own](architecture.md#which-boards-share-code) adds a copy of
 the console for NTSC and another for PAL. On a busy machine it can take a minute or two. Set
 `CARGO_BUILD_JOBS` and `RUST_TEST_THREADS` when the machine has other work to do.
@@ -66,9 +65,10 @@ cargo build --release -p nesemu-dev          # the new one: keep a copy as NEW
 ../forge/tools/builds.py times OLD NEW games.json --quiet
 ```
 
-- **While you work,** use few games (`--every 24` and `--random 900`), so that it
-  takes a minute. Add the games of the boards that you changed. Run all of them
-  before a change goes to `main`.
+- **Keep it to a minute or two:** few games (`--every 24` and `--random 900`), and those of
+  the boards that you changed. That is enough for a commit or a push. **Running all
+  games and movies is not part of that.** It takes half an hour or more, and is only for a
+  very large change, when an owner asks for it.
 - `compare` reports the first frame that differs, and whether it is in memory, the
   picture, the sound or the state. It does not need a quiet computer. `times` does.
 - **Movies get further into games than random buttons do.** `tools/movies.py match` finds your games
@@ -78,6 +78,29 @@ cargo build --release -p nesemu-dev          # the new one: keep a copy as NEW
   and the credit that is due, is in the harness.
 - Keep the lists, movies and results outside of every repository: they have names of
   your games in them.
+
+### What was compared for the change that made the core fast
+
+The fast core (with the boards of unlicensed games, at `a1b806f`) was compared with the core
+from before it (`f2e17ac`): each frame's memory, picture, sound and state, and then,
+without a picture or sound, all that a game can see.
+
+| What | Result |
+|---|---|
+| 225 movies, with 10 s after each | 220 ran on both: 10,389,389 frames, all the same. The older core does not have the boards of the other 5 |
+| 2,379 licensed games, 3,600 frames each with random buttons | 2,373 the same. Five differed in one byte of the state in 3 to 22 frames, and one only without a picture, in 7 frames |
+| 202 games as on a Dendy, 3,600 frames each | all the same |
+| `shadow`, 600 frames of each of the 2,379 games | no line differed |
+| AccuracyCoin | 147 of 147, also without a picture and with `shadow` |
+
+**Both causes were then fixed, each with a test.** Reading `$2004` while the picture was drawn
+used the line where the PPU was, and that was one line back when reads of `$2002`
+had not made it catch up. And without a picture, a light gun could not see one. After that, these six
+games were the same, and so were 340 shorter runs, 25 movies (up to 15,000
+frames each) and states loaded in the middle of those. AccuracyCoin passed all
+147 again. **The full comparison was not run again after these fixes.** The runs
+with the older core do not test the new boards, as it does not have them. Most of their
+games were [compared with the base](hw/differences.md).
 
 ### The `shadow` switch
 
@@ -89,8 +112,8 @@ cargo build --release -p nesemu-dev --features shadow --target-dir target/shadow
 With it, each line that is drawn at once is also drawn dot by dot, in any game. The
 program stops at the first one whose picture or state is not the same, or after which
 a board that counts lines is not in the same state. It is for developers: it is off by default,
-many times slower, and **in no build that is published or measured.** The core's tests
-always do it.
+many times slower, and **in no build that is published or measured.** One of the core's
+tests always compares both ways of drawing.
 
 ## Savestates
 

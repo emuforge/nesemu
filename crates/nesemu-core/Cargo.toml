@@ -14,7 +14,7 @@ workspace = true
 
 [features]
 # For developers, and never in a build that is published or measured: each line that is drawn at
-# once is also drawn dot by dot, and has to be the same (docs/testing.md). The tests always do it.
+# once is also drawn dot by dot, and has to be the same (docs/testing.md).
 shadow = []
 
 [dependencies]

@@ -32,7 +32,7 @@ found again.
 |---|---|
 | **A game with MMC3's counter runs ahead** until just before its earliest possible interrupt. The PPU used to catch up after each instruction | The counter says how many more counts it needs. Counts come only when address line 12 rises at least 16 dots after it last did, so there is a limit for each line. It has one for tall sprites in both tables too. A write that matters finds it again. Near the frame's end the PPU keeps up as before, since the NMI and a shorter frame can be seen there |
 | **Chips that count cycles** say which cycle interrupts, and count all the cycles before it with one sum | Each register catches the counter up before it changes. VRC's counter of lines has a formula: `(dots + 3 * cycles) / 341` |
-| **Reading `$2002` does not make the picture catch up** while none of its flags can change | Sprite 0 is only hit in lines after those that find it, and not left of its place. Too many sprites need a line with 8. Vertical blanking comes at the end. The exact code takes over 40 dots earlier. Clearing the flag, the write toggle and the old bits that fade are exact |
+| **Reading `$2002` does not make the picture catch up** while none of its flags can change | Sprite 0 is only hit in lines after those that find it, and not left of its place. Too many sprites need a line with 8. Vertical blanking comes at the end. The exact code takes over 40 dots earlier. Clearing the flag, the write toggle and the old bits that fade are exact. What `$2004` gives while the picture is drawn depends on where the PPU is, so it first goes to where the last read of `$2002` would have left it |
 
 ## The processor
 
@@ -53,7 +53,7 @@ groups of instructions, and not after each one, gave about 1%. It was left out.
 |---|---|
 | **Sound goes from change to change.** Most samples have no change in them | The weights, the filter and their whole numbers are the same. Silent noise makes up to 56 steps with one formula, which a test compares with single steps |
 | **States are copied in blocks,** into memory that is used again | The bytes are the same. This is forge's, for all emulators |
-| **Frames can run without a picture or sound** (`Nes::set_headless`), for programs that try many inputs | All that a game can see is the same |
+| **Frames can run without a picture or sound** (`Nes::set_headless`), for programs that try many inputs | All that a game can see is the same. A light gun sees the picture, so it is still made when one is plugged in |
 
 ## Which boards get what
 
@@ -77,14 +77,16 @@ has the commands and the results.
 
 1. **Each frame's memory, picture, sound and savestate** have to be the same as from
    the older core, in whole games.
-2. **Every line that is drawn at once is also drawn dot by dot in the core's tests,**
-   and all that the PPU saves has to be the same. With the `shadow` feature, that can
-   be done in any game. It is off in every build that is published or measured.
+2. **Lines that are drawn at once are compared with the same lines drawn dot by dot.** A
+   test does that for a picture with many sprites. With the `shadow` feature, it can be
+   done for every line of any game, with all that the PPU saves. It is off in every
+   build that is published or measured.
 3. **Times that are found ahead have tests of their own.** With random sprites and
    settings, `$2002` never changes and line 12 never rises too often before them. RAMBO-1's
    counter has the same kind of test. Games alone do not show this: in a trial, a
    fault in the rule for too many sprites changed nothing in 340 runs of games and 25
-   movies.
+   movies. **And nothing finds everything:** only the run of all games found that six of
+   them were not the same, as below.
 4. **States are loaded in the middle of games,** after something else was drawn.
 
 ## What was tried and is not here

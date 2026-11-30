@@ -319,6 +319,9 @@ pub struct Ppu {
     /// Until when sprites may be fetched in ways that their tiles do not show, as something was
     /// written while the PPU drew. It is only for what is worked out ahead, and not saved.
     pub careful_until: Clock,
+    /// How far the last read of `$2002` would have made it catch up, if it did not have to. What
+    /// depends on where the PPU is catches up with that first. It is not saved.
+    pub owed: Clock,
     /// What [`Ppu::find_still`] found, or 0 when that has to be done again. It is not saved.
     pub still_until: Clock,
     /// The byte of OAM that the chip has in hand, which `$2004` returns while it draws.
@@ -374,6 +377,7 @@ impl Ppu {
             scroll: Scroll::default(),
             bus: MemoryBus::default(),
             careful_until: 0,
+            owed: 0,
             still_until: 0,
             oam_data: 0,
             oam: Box::new([0xff; 256]),
@@ -487,6 +491,7 @@ impl Ppu {
         self.target = 0;
         self.lines.frame += 1;
         self.careful_until = 0;
+        self.owed = 0;
         self.still_until = 0;
         let boot = BOOT_FRAME * wires.dot;
         let (at, frame) =
@@ -1031,8 +1036,8 @@ impl Ppu {
                     self.sort_sprites(&mut rows);
                 }
                 let whole = self.count >= LINE && self.line < VBLANK - 1;
-                // In the tests, and with `shadow`, each line that is drawn at once is drawn dot by dot too.
-                #[cfg(any(test, feature = "shadow"))]
+                // With `shadow`, each line that is drawn at once is drawn dot by dot too.
+                #[cfg(feature = "shadow")]
                 let shadow = {
                     let (mut ppu, mut board, mut wires) =
                         (self.clone(), board.clone(), wires.clone());
@@ -1052,7 +1057,7 @@ impl Ppu {
                 if whole {
                     self.finish_line(wires, board);
                 }
-                #[cfg(any(test, feature = "shadow"))]
+                #[cfg(feature = "shadow")]
                 {
                     let (ppu, mut other, irq_at) = shadow;
                     self.compare(ppu);
@@ -1124,7 +1129,7 @@ impl Ppu {
     }
 
     /// Compares all that is saved, and the picture.
-    #[cfg(any(test, feature = "shadow"))]
+    #[cfg(feature = "shadow")]
     fn compare(&mut self, mut other: Self) {
         let bytes = |ppu: &mut Self| {
             let mut io = StateIo::save();

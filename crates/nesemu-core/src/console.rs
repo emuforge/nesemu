@@ -69,6 +69,8 @@ pub struct Machine<B> {
     strobe_seen: bool,
     strobe_at: Clock,
     sprite_dma: SpriteDma,
+    /// See [`Nes::set_headless`]. It is not saved.
+    headless: bool,
 }
 
 impl<B: Board> Bus for Machine<B> {
@@ -171,6 +173,7 @@ impl<B: Board> Machine<B> {
             strobe_seen: false,
             strobe_at: 0,
             sprite_dma: None,
+            headless: false,
         }
     }
 
@@ -451,7 +454,9 @@ impl<B: Board> Machine<B> {
         self.ppu.status &= !(status::VBLANK | status::VBLANK_NEXT);
         self.ppu.scroll.second = false;
         self.dma(wires, 0);
-        if !still {
+        if still {
+            self.ppu.owed = wires.now + 2 * B::DOT;
+        } else {
             self.ppu.run_to(wires, &mut self.board, wires.now + 2 * B::DOT);
         }
         let sprites = (status::OVERFLOW | status::SPRITE_0) as u8;
@@ -506,6 +511,8 @@ impl<B: Board> Machine<B> {
         let data = if self.ppu.mask & mask::RENDERING == 0 || lines >= 240 * LINE * B::DOT {
             self.ppu.oam[usize::from(self.ppu.oam_address)]
         } else {
+            // The dot is of the line that the PPU is on, so what `$2002` left out counts here.
+            self.ppu.run_to(wires, &mut self.board, self.ppu.owed);
             self.dma(wires, 0);
             let at = wires.now + B::DOT;
             let dot = self.ppu.dot_at::<B>(at);
@@ -952,6 +959,8 @@ impl<B: Board> Console<B> {
         let m = &mut self.machine;
         m.pads.iter_mut().chain(&mut m.ports.pads).zip(input.pads).for_each(|(p, b)| p.hold(b));
         m.ports.input = input;
+        // A light gun sees the picture.
+        m.ppu.headless = m.headless && m.ports.kind != Controllers::LightGun;
         self.machine.apu.sound.begin_frame();
         self.machine.ppu.begin_frame(&mut self.cpu.wires);
         self.cpu.run_frame(&mut self.machine);
@@ -1175,7 +1184,7 @@ impl<B: Board> Nes for Console<B> {
         failed.map_or(Ok(()), Err)
     }
     fn set_headless(&mut self, on: bool) {
-        self.machine.ppu.headless = on;
+        self.machine.headless = on;
         self.machine.apu.sound.muted = on;
     }
 }
@@ -1316,6 +1325,51 @@ mod tests {
         file[16 + 0x1000] = 0x40;
         file[16 + 0x7ffa..16 + 0x8000].copy_from_slice(&[0, 0x90, 0, 0x80, 0, 0x90]);
         Console::load(&file, 0).unwrap()
+    }
+
+    #[test]
+    fn reading_oam_while_drawing_is_the_same_when_the_status_made_nothing_catch_up() {
+        // The sprites of the next line are fetched from dot 257 on, and are what is read then.
+        let read = |catch_up: bool, dot: Clock| {
+            let mut c = console(&[0x4c, 0, 0x80]);
+            (0..3).for_each(|_| c.run_frame([0; 2]));
+            let Console { cpu, machine: m } = &mut c;
+            let w = &mut cpu.wires;
+            m.ppu.mask = mask::RENDERING;
+            m.ppu.update_shown(mask::RENDERING);
+            // One sprite, below the lines that are looked at.
+            m.ppu.oam.fill(0xff);
+            m.ppu.oam[..4].copy_from_slice(&[100, 1, 2, 3]);
+            m.ppu.begin_frame(w);
+            m.ppu.run_to(w, &mut m.board, VBLANK_END + (7 * LINE + 290) * ppu::DOT);
+            w.now = VBLANK_END + (8 * LINE + 200) * ppu::DOT;
+            let owes = m.ppu.position::<Nrom>() + LINE * ppu::DOT / 2 < w.now;
+            assert!(owes && m.status_is_still(w), "the status cannot change here");
+            if catch_up {
+                m.ppu.run_to(w, &mut m.board, w.now + 2 * ppu::DOT);
+            }
+            let status = m.read(w, 0x2002);
+            w.now = VBLANK_END + (8 * LINE + dot) * ppu::DOT;
+            (status, m.read(w, 0x2004), m.read(w, 0x2000), m.ppu.position::<Nrom>())
+        };
+        for dot in 250..330 {
+            assert_eq!(read(false, dot), read(true, dot), "dot {dot}");
+        }
+    }
+
+    #[test]
+    fn a_light_gun_sees_the_picture_that_is_not_wanted() {
+        let mut c = console(&[0x4c, 0, 0x80]);
+        c.set_headless(true);
+        c.run_frame([0; 2]);
+        assert!(c.machine.ppu.headless);
+        c.plug_in(Controllers::LightGun);
+        c.run_frame([0; 2]);
+        assert!(!c.machine.ppu.headless);
+        c.set_headless(false);
+        c.plug_in(Controllers::Two);
+        c.run_frame([0; 2]);
+        assert!(!c.machine.ppu.headless);
     }
 
     #[test]
