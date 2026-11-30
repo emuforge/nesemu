@@ -73,6 +73,7 @@ unlicensed games from Asia have one of them.
 | 71 | Codemasters BF9093, or *Fire Hawk*'s BF9097 (submapper 1) | BF9097 has one screen, which a bit chooses. An old header does not say which one it is, so [a write to `$9000-$9FFF` is for BF9097's register](differences.md), and the header's name tables are there until then |
 | 72 | Jaleco JF-17, JF-26 and JF-28 | bus conflicts. Without speech |
 | 73 | Konami VRC3 | counts cycles |
+| 74 | Waixing's 43-393 | MMC3, where banks 8 and 9 of the patterns are memory. 192 is the same with banks 8 to 11. The header's size of that memory counts, if it is NES 2.0. [Its name tables and its other memory](differences.md#mmc3-with-something-changed) are as on the base |
 | 75 | Konami VRC1 | also Jaleco's JF-22. Own name tables |
 | 76 | Namco 3446 | |
 | 77 | Irem LROG017 | 2 KiB of patterns from a ROM, and memory for the others. Four screens. Bus conflicts |
@@ -92,11 +93,12 @@ unlicensed games from Asia have one of them.
 | 96 | Bandai's Oeka Kids | which part of a name table is read chooses the patterns. Bus conflicts. Without the tablet. Own name tables |
 | 97 | Irem's board of *Kaiketsu Yanchamaru* | the first bank is the fixed one. Bus conflicts. Own name tables |
 
-## Mappers 113 to 234
+## Mappers 113 to 334
 
 | Mapper | Board | Notes |
 |---|---|---|
 | 113 | HES | cartridges with several games. It starts with the name tables one above the other |
+| 115 | Kasheng's SFC-02B, SFC-03 and SFC-004 | MMC3 with a register that can choose 16 or 32 KiB of program, and one for more patterns |
 | 118 | TxSROM | MMC3, where a bit of the pattern banks chooses name tables |
 | 119 | TQROM | MMC3 with 8 KiB of memory for patterns beside the ROM |
 | 133 | Sachen SA-72008 | only the one with 72 pins. Games for the other write to this one's register too |
@@ -110,16 +112,65 @@ unlicensed games from Asia have one of them.
 | 157 | Bandai Datach | a serial memory of its own, and another on a cartridge that lists one. Counts cycles. **There is no barcode reader.** Its own memory is saved with each game, and games do not share it. Own name tables |
 | 158 | Tengen's RAMBO-1 (800037) | 64, where the highest bit of each of the pattern banks that are seen first chooses a name table. *Alien Syndrome* |
 | 159 | Bandai LZ93D50 | counts cycles, with a 128-byte serial memory when the header lists it. Own name tables |
+| 176 | 8025 | [MMC3 for large cartridges](#176) |
 | 180 | UNROM M5 | the second bank changes, not the first. No bus conflicts |
 | 184 | Sunsoft-1 | |
 | 185 | CNROM with protection | submappers 4 to 7 say which value shows the patterns, and `$FF` is read while they are off. **A file without one of these does not start.** Bus conflicts |
 | 188 | Bandai's Karaoke Studio | a cartridge with more songs is the second half of a file. Its microphone register is there, with nothing held and no sound. Bus conflicts |
+| 189 | TXC's 01-22017-000 and 01-22018-400 | MMC3, where all 32 KiB of program change by a register at `$4120-$7FFF` |
+| 192 | Waixing's FS308 | as 74, with 4 KiB of memory for patterns |
 | 206 | DxROM (Namco 108) | MMC3's banks, without its counter |
 | 207 | Taito X1-005 | 80, where each half of the screen has its own name table. Own name tables |
+| 208 | Gouder 37017 | MMC3, where all 32 KiB of program change, and the same register chooses the name tables. The game runs four bytes that were written through a table. Submapper 1 has no registers of its own |
 | 210 | Namco 340, or Namco 175 (submapper 1) | a 175 has 2 KiB of memory that can be turned off, and its own name tables. A 340 chooses its own |
+| 224 | KT-008 | it has [268's chip](#268), as submapper 1 |
 | 228 | *Action 52* and *Cheetahmen II* | the address has nearly all of its bits. Own name tables |
 | 232 | Codemasters BF9096 | games of four in one. Two bits choose which 64 KiB they have. Submapper 1 has those bits the other way around |
 | 234 | D-1012 of the *Maxi 15* cartridges | **what the program reads at a register is what the register gets.** A bit chooses ROMs 3 and 4. The one that turns them off is not here. Own name tables |
+| 249 | Waixing's, with a T9552 | MMC3, where a register puts the address lines in another order |
+| 250 | Nitra | MMC3, where the address has what is written |
+| 258 | 158B | MMC3 with a register that can choose the program, and eight values to read |
+| 262 | Sachen's board of *Street Heroes* | MMC3 with one more bit for each 2 KiB of patterns, or 8 KiB of memory for them. Its jumper is set to the name in English |
+| 268 | AA6023 (SMD132 and SMD133) | [MMC3 for large cartridges](#268) |
+| 334 | the board of *5-in-1* (1993) | MMC3 without its program banks: one register, which is there when memory would be, chooses 32 KiB. Its jumper is set to the menu without repeated games |
+
+## 176
+
+**The 8025,** with registers at `$5000-$5FFF` that choose where MMC3's banks are, or
+choose them without it ([its documentation](https://www.nesdev.org/wiki/INES_Mapper_176)).
+
+- **The submapper says which version it is.** 28 of the 30 releases in the list have
+  2, and the others 0. In 2, a bit of `$A001` turns on 32 KiB of memory, one name table for the
+  whole screen, and 8 KiB of memory in the place of the first patterns. Memory can
+  then also be where the registers are. The page says that later games use that
+  register to protect themselves from being copied.
+- **An old header names no version.** As on the base, the size of the program then
+  decides: 1 for more than 128 KiB and less than 2 MiB, and otherwise 0. The base
+  has another board for 128 KiB, which has two of these registers.
+- The registers answer at `$5010` and at every address with that bit. Other boards
+  need other bits, and the page says that this one works with every file.
+- **In submapper 2, `$46` and `$47` are "swapped" in the page's table.** It does not
+  say what that means, so nothing is.
+
+## 268
+
+**The AA6023,** also in 224, with registers beside or over the memory
+([its documentation](https://www.nesdev.org/wiki/NES_2.0_Mapper_268)). The base does
+not have it.
+
+- Submappers 0 to 5, 10 and 11 are here. The games that ran have 0 and 1. **Submappers
+  6 to 9 do not start.**
+- It interrupts as MMC3's revision A does.
+- A bit can lock its registers, so that a game can use its memory over them.
+- The "weird" modes, the one like UNROM and memory at `$5000` are not here. The page
+  knows no game for the first.
+
+## 512 and 516
+
+| Mapper | Board | Notes |
+|---|---|---|
+| 512 | Sachen's board of *Zhongguo Daheng* | MMC3 with 8 KiB of memory for patterns, and four name tables besides the console's two. Its other memory is always on |
+| 516 | the board of *Cocoma Pack* | MMC3 in 128 KiB of each ROM, which some addresses choose |
 
 ## 547
 
