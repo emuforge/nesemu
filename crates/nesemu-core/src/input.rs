@@ -23,6 +23,8 @@ pub enum Controllers {
     PowerPad,
     /// A paddle in the second port.
     Paddle,
+    /// The Famicom's keyboard, beside two controllers. Its data recorder is not here.
+    Keyboard,
 }
 
 impl Controllers {
@@ -35,6 +37,7 @@ impl Controllers {
             0x08 => Self::LightGun,
             0x0b | 0x0c => Self::PowerPad,
             0x0f => Self::Paddle,
+            0x23 => Self::Keyboard,
             _ => Self::Two,
         }
     }
@@ -56,6 +59,10 @@ pub struct Input {
     pub paddle: u8,
     /// Whether the paddle's button is held.
     pub paddle_button: bool,
+    /// The keyboard's keys that are held, a byte for each row. Bits 0 to 3 are the first column's
+    /// keys, as they are in bits 1 to 4 of what is read, and bits 4 to 7 are the second one's. See
+    /// <https://www.nesdev.org/wiki/Family_BASIC_Keyboard>.
+    pub keys: [u8; 9],
 }
 
 impl From<[u8; 2]> for Input {
@@ -126,7 +133,8 @@ pub struct Ports {
     /// The third and the fourth controller.
     pub pads: [Pad; 2],
     strobe: bool,
-    /// How much of each side of the adapter was read.
+    /// How much of each side of the adapter was read. For the keyboard, it is the row, and then
+    /// whether the second column is chosen (bit 1) and the keys are on (bit 2).
     counts: [u8; 2],
     mat: u32,
     paddle: u16,
@@ -156,7 +164,7 @@ impl Ports {
     /// The console's strobe changes.
     pub fn strobe(&mut self, on: bool) {
         self.pads.iter_mut().for_each(|pad| pad.strobe(on));
-        if on {
+        if on && self.kind != Controllers::Keyboard {
             self.counts = [0; 2];
         }
         if on && !self.strobe {
@@ -191,6 +199,39 @@ impl Ports {
     /// the same time as the first two, in the bit next to theirs.
     pub fn read_famicom_four(&mut self, side: usize, first: &mut Pad) -> u8 {
         first.read() | self.pads[side].read() << 1
+    }
+
+    /// What is written to `$4016` chooses the keyboard's row and column. The next row comes when
+    /// the second column goes, and after the last there is one without keys.
+    pub fn scan(&mut self, data: u8) {
+        if self.kind != Controllers::Keyboard {
+            return;
+        }
+        let [row, before] = &mut self.counts;
+        if data & 4 != 0 {
+            if *before & !data & 2 != 0 {
+                *row = if *row < 9 { *row + 1 } else { 0 };
+            }
+            if data & 1 != 0 {
+                *row = 0;
+            }
+            *before = data & 6;
+        } else {
+            // As in the base, the row and the column stay.
+            *before &= 2;
+        }
+    }
+
+    /// Reads four of the keyboard's keys: a bit is 0 when its key is held, and all are while the
+    /// keys are off. The base does not turn them off: see the page that [`Input::keys`] names.
+    pub fn read_keyboard(&self) -> u8 {
+        let [row, chosen] = self.counts;
+        if chosen & 4 == 0 {
+            return 0;
+        }
+        let keys = self.input.keys.get(usize::from(row)).copied().unwrap_or(0);
+        let keys = if chosen & 2 != 0 { keys >> 4 } else { keys & 0xf };
+        (!keys & 0xf) << 1
     }
 
     /// Reads the Power Pad.
@@ -358,6 +399,26 @@ mod tests {
         };
         assert_eq!((read(0, false), read(32, true)), (255 - 82, 255 - 82));
         assert_eq!((read(176, true), read(255, false)), (1, 1));
+    }
+
+    #[test]
+    fn the_keyboard_sends_four_keys_at_a_time_and_nothing_while_it_is_off() {
+        let mut ports = Ports::new(Controllers::Keyboard);
+        ports.input.keys = [0x21, 0, 0, 0, 0, 0, 0, 0, 0x80];
+        assert_eq!(ports.read_keyboard(), 0, "it is off");
+        ports.scan(5);
+        let mut read = |data| {
+            ports.scan(data);
+            ports.read_keyboard()
+        };
+        assert_eq!([read(4), read(6), read(4)], [0x1c, 0x1a, 0x1e], "the second row has none");
+        for _ in 2..9 {
+            assert_eq!([read(6), read(4)], [0x1e; 2]);
+        }
+        assert_eq!([read(6), read(4)], [0x0e, 0x1e], "the last row, and the one without keys");
+        assert_eq!([read(6), read(4), read(0), read(4)], [0x1e, 0x1c, 0, 0x1c], "the first again");
+        ports.strobe(true);
+        assert_eq!(ports.read_keyboard(), 0x1c, "a strobe alone is no scan");
     }
 
     #[test]

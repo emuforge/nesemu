@@ -16,6 +16,7 @@ pub mod bandai;
 pub mod banks;
 pub mod camerica;
 pub mod counters;
+pub mod few;
 pub mod konami;
 pub mod latches;
 pub mod mmc5;

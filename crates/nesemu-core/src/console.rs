@@ -14,6 +14,7 @@ use crate::{
     boards::banks::{G101, Namco340, Sunsoft4, Tc0190, Vrc1, Vrc7, X1005, X1017},
     boards::camerica::Camerica,
     boards::counters::{Fme7, H3001, Ss88006, Sunsoft3},
+    boards::few::{self, Few, Yc0309},
     boards::konami::{Vrc3, Vrc24},
     boards::latches::Latch,
     boards::mmc5::Mmc5,
@@ -352,6 +353,7 @@ impl<B: Board> Machine<B> {
             0x4016 => {
                 self.dma(wires, 0);
                 self.write_strobe(wires, data & 1 != 0);
+                self.ports.scan(data);
             }
             0x4017 => {
                 self.dma(wires, 0);
@@ -675,6 +677,9 @@ impl<B: Board> Machine<B> {
             }
             Controllers::PowerPad if port == 1 => self.ports.read_mat(),
             Controllers::Paddle if port == 1 => self.ports.read_paddle(),
+            Controllers::Keyboard if port == 1 => {
+                self.pads[port].read() | self.ports.read_keyboard()
+            }
             _ => self.pads[port].read(),
         }
     }
@@ -1292,8 +1297,16 @@ pub fn load_in(
         (188, _) => rare(&c, Karaoke, made)?,
         (228, _) => rare(&c, Action52, made)?,
         (234, _) => on(Banked::new(&c, D1012::NEW)?, made),
+        (290, _) => rare(&c, Few::ASDER, made)?,
+        (299, _) => rare(&c, Few::MGC023, made)?,
+        (533, _) => {
+            let c = few::sachen_3014(c).ok_or(LoadError::Size)?;
+            rare(&c, Few::SACHEN_3014, made)?
+        }
         (547, _) => on(Vrc5::new(&c)?, made),
         (552, _) => rare(&c, X1017::M552, made)?,
+        (553, _) => on(Nrom::new(&few::sachen_3013(c).ok_or(LoadError::Size)?)?, made),
+        (558, _) => rare(&c, Yc0309::new(&c), made)?,
         (16 | 153 | 157 | 159, submapper) => {
             let chip = Fcg::of(c.mapper, submapper).ok_or(LoadError::Mapper(c.mapper))?;
             rare(&c, chip, made)?
@@ -1449,7 +1462,10 @@ mod tests {
             let (banks, patterns) = match mapper {
                 0 => (2, 1),
                 13 => (2, 0),
+                533 => (2, 2),
                 547 => (40, 16),
+                553 => (1, 1),
+                558 => (8, 0),
                 96 | 153 | 157 | 188 => (8, 0),
                 _ => (8, (mapper % 2) as u8 * 4),
             };
@@ -1477,7 +1493,10 @@ mod tests {
             for _ in 0..usize::from(banks) * 2 {
                 let mut bank = vec![0xea; 0x2000];
                 bank[..program.len()].copy_from_slice(&program);
-                bank[0x1ffa..].copy_from_slice(&[0, 0xe0, 0, 0xe0, 0, 0xe0]);
+                // Mapper 533 does not read its program at $E000 as it is, so this one runs at $C000.
+                let page = if mapper == 533 { 0xc0 } else { 0xe0 };
+                bank[program.len() - 1] = page;
+                bank[0x1ffa..].copy_from_slice(&[0, page, 0, page, 0, page]);
                 file.extend(bank);
             }
             file.extend((0..usize::from(patterns) * 0x2000).map(|i| ((i * 7) >> 3) as u8));
@@ -1487,8 +1506,8 @@ mod tests {
             0, 1, 2, 3, 4, 5, 7, 9, 13, 18, 19, 34, 47, 66, 69, 118, 119, 206, 10, 32, 33, 37, 48,
             70, 72, 75, 76, 77, 78, 80, 86, 87, 88, 89, 92, 93, 94, 95, 97, 140, 152, 154, 180,
             184, 185, 207, 21, 22, 23, 25, 65, 67, 68, 73, 210, 16, 24, 26, 82, 85, 96, 153, 155,
-            157, 159, 188, 552, 547, 64, 158, 71, 232, 11, 38, 79, 113, 133, 144, 148, 41, 46, 228,
-            234,
+            157, 159, 188, 290, 299, 533, 552, 547, 553, 558, 64, 158, 71, 232, 11, 38, 79, 113,
+            133, 144, 148, 41, 46, 228, 234,
         ]
         .map(|mapper| (mapper, file(mapper)))
         .into()
@@ -1857,7 +1876,7 @@ mod tests {
         assert_eq!(shapes, RECORDED);
     }
 
-    const RECORDED: [(u16, u64); 84] = [
+    const RECORDED: [(u16, u64); 89] = [
         (0, 11869675149136531215),
         (1, 8488235150602102843),
         (2, 17063003863119921987),
@@ -1924,8 +1943,13 @@ mod tests {
         (157, 950955175619305142),
         (159, 11123916881989000794),
         (188, 17063003863119921987),
+        (290, 17063003863119921987),
+        (299, 5490403243654688323),
+        (533, 5490403243654688323),
         (552, 3774493592713014127),
         (547, 8003617640832986907),
+        (553, 11869675149136531215),
+        (558, 13223002213703777948),
         (64, 166684996009384358),
         (158, 166684996009384358),
         (71, 5490403243654688323),
