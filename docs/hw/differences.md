@@ -29,6 +29,13 @@ does that, with a test.
 | Games in one (41, 46, 228, 234) | go back to their menus when the reset button is pressed. The base does that only for 46, and only for its program | their pages, as linked above. [46](https://www.nesdev.org/wiki/INES_Mapper_046) says only that the base and another emulator do it |
 | Codemasters' boards (71) | with an old header, has a register for the name table only at `$9000-$9FFF`. The base has it at `$8000-$9FFF` in smaller games that it does not know, where others write too | [mapper 71](https://www.nesdev.org/wiki/INES_Mapper_071) |
 | Games of four in one (232.1) | swaps the two bits that choose a game. The second entry of all seven menus starts the game that the menu names. On the base, six start the third game, and the *Pegasus* one stays at its menu | [submappers](https://www.nesdev.org/wiki/NES_2.0_submappers) |
+| 8025 (176) | uses the submapper. Submapper 2 has its 32 KiB of memory, its memory for patterns and its one name table. Its registers start as 0, and banks of patterns are not mixed with the part that was chosen. [What games showed](#mmc3-with-something-changed) | [mapper 176](https://www.nesdev.org/wiki/INES_Mapper_176) |
+| KT-008 (224) | has the AA6023's registers, and its memory is off until `$A001` turns it on. The base has one more bit for each bank of program instead | [mapper 224](https://www.nesdev.org/wiki/INES_Mapper_224) |
+| Kasheng's (115) | can choose 16 KiB of program, has the program's highest bit, and gives its solder pads as 0 | [mapper 115](https://www.nesdev.org/wiki/INES_Mapper_115) |
+| T9552 (249) | has all of its orders, and not only the one that games choose | [T9552](https://www.nesdev.org/wiki/T9552) |
+| Gouder's (208) | chooses its name tables with its own register, which is also at `$6800-$6FFF`, and starts with the last 32 KiB | [mapper 208](https://www.nesdev.org/wiki/INES_Mapper_208) |
+| 158B (258) | has what is left on the bus in the high bits of its values. The base always has `$50` | a read of nothing |
+| AA6023 (268), 334 and 516 | are there | [268](https://www.nesdev.org/wiki/NES_2.0_Mapper_268), [334](https://www.nesdev.org/wiki/NES_2.0_Mapper_334), [516](https://www.nesdev.org/wiki/NES_2.0_Mapper_516) |
 | QTa (547) | is there | [547](https://www.nesdev.org/wiki/NES_2.0_Mapper_547), but for what is below |
 
 Every game of these boards that runs on both was compared, but for the unlicensed
@@ -46,6 +53,33 @@ that could be. `Why` above says where games show which side is right. Otherwise 
   seconds for each. The others were not started.
 - After a reset in a game, one cartridge each of 41, 46 and 228, and two of 234, showed how they
   start, and then their menu or, on 234, a page of text.
+
+## MMC3 with something changed
+
+The boards of 74, 115, 176, 189, 192, 208, 224, 249, 250, 258, 262, 268, 334, 512 and 516
+ran 60 releases in the lab, and all show a picture. The others than 268, 334 and 516 were compared with the base for 1,800
+frames, as on the console that their header says. For one for both NTSC and PAL, that was NTSC.
+
+- **Memory after every frame agrees in all 16 releases of 74, 115, 189, 192, 208, 249,
+  250, 258, 262 and 512.** So does every one of ten pictures of each in which both
+  show more than one colour: 8 to 10 of them.
+- **176: the base shows one colour in 24 of its 30 releases.** Ten pictures of each
+  were looked at for that. nesemu shows more than one colour in all 30. The base's
+  other six are *Xinghe Zhanshi*, *Xiao Boshi* (*Zhili Xiao...*) and *Fengyun*
+  (970100684), whose pictures agree and whose memory does not,
+  and *Da Fuweng II* (8 of 10 pictures agree), *Jian Wuzhe* (7 of 9) and *Moyu
+  Yingxiong Chuan* (none of 10). Why the first differs is not known. The last
+  stays at a company's name with wrong characters on the base, and *Jian Wuzhe* goes
+  black where nesemu shows a room.
+- **224: the base shows one colour,** and nesemu a title, a map and a menu.
+- 268, 334 and 516 cannot be compared, as the base does not have them.
+
+**A picture of one colour agrees with any other** in forge's comparison, as it lets
+each colour stand for any other. So what it says of pictures means nothing where the base shows nothing.
+
+That Waixing's 74 and 192 always have their memory, and can show one name table, is
+only the base's word. [Their page](https://www.nesdev.org/wiki/INES_Mapper_074) says
+that the base does the second.
 
 ## QTa's characters
 
@@ -89,6 +123,10 @@ that a part of it has to be refined. **Games did not show which side is right:**
 | Why memory differs in *BMX Simulator* (World) (71) and *Chiller* (USA) (11) | they differ in 26 of 6,000 frames and in 2 of 1,800, and are the same at the end. Only the first two such frames of each were looked at: one to three bytes differ. Every picture that was compared agrees |
 | Whether Rumble Station (46) has bus conflicts | as on the base, it has |
 | Why memory differs in the *Karaoke Studio* games | the first bytes that differ have the bits that are left on the bus. That may not be the only cause |
+| Why memory differs in *Xinghe Zhanshi*, *Xiao Boshi* and *Fengyun* (970100684) (176) | it differs in 514 to 545 of 1,800 frames. The first bytes that differ are on the stack, and all ten pictures of each agree. The base runs the first as mapper 179, from its list of games, and the second on its board for 128 KiB. Whether that is the cause is not known, and nothing explains the third |
+| Whether a write to the program of an 8025 changes only its latch while it has one | it does, as on the base for submapper 1. For the mode like UNROM, it is a guess |
+| How the mask for the AA6023's own banks of patterns applies, and which address lines Sachen's 262 and 512 need | what their pages say, which is "probably" for the lines. No game was seen to show the mask |
+| How the jumper of 334 was set | to the menu without repeated games, as its name is *5-in-1*. A guess |
 | How RAMBO-1 reloads its counter, and whether `$C001` begins a new step | [what the base does](#rambo-1) |
 | RAMBO-1's other order of the banks of program | what the base and the page say. No game used it in 3,600 frames |
 | How long a new VRC6 channel's step is | what the base does: 1 |

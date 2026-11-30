@@ -47,8 +47,11 @@ its problems here, and not to them.
     (without its sound), `NstBoardTaitoX1017`, `NstBoardTengen`,
     `NstBoardTengenRambo1`, `NstBoardCamerica`, `NstBoardAgci`,
     `NstBoardAveNina`, `NstBoardHes`, `NstBoardSachenSa0037`, `NstBoardSachenSa72008`,
-    `NstBoardCaltron`, `NstBoardRumbleStation`, `NstBoardAe` and `NstBoardAveD1012` in
-    `source/core/board`, and
+    `NstBoardCaltron`, `NstBoardRumbleStation`, `NstBoardAe`, `NstBoardAveD1012`,
+    `NstBoardBmcFk23c`, `NstBoardBmcSuper24in1`, `NstBoardGouder`, `NstBoardKasing`,
+    `NstBoardNitra`, `NstBoardSachenDaheng`, `NstBoardSachenStreetHeroes`,
+    `NstBoardTxcTw`, `NstBoardUnl158b`, `NstBoardUnlXzy`, `NstBoardWaixing` and
+    `NstBoardWaixingSecurity` in `source/core/board`, and
     `source/core/NstTimer.hpp`;
   - the colours (`crates/nesemu-core/src/palette.rs`), from
     `source/core/NstVideoRenderer.cpp`;

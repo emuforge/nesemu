@@ -19,6 +19,8 @@ pub mod counters;
 pub mod few;
 pub mod konami;
 pub mod latches;
+pub mod mmc3_like;
+mod mmc3_outer;
 pub mod mmc5;
 pub mod mmc5_sound;
 pub mod multicarts;
@@ -48,7 +50,8 @@ pub struct Memory {
     /// Whether a header says that the program answers writes too: submapper 2 of mappers 2, 3,
     /// 7 and 11.
     conflicts: bool,
-    names: Box<[u8; 0x1000]>,
+    /// Four name tables, or more when a board has its own besides the console's.
+    names: Box<[u8]>,
     name_banks: Names,
     four_screens: bool,
     work: Box<[u8]>,
@@ -85,7 +88,7 @@ impl Memory {
             conflicts: matches!(cartridge.mapper, 2 | 3 | 7 | 11) && cartridge.submapper == 2,
             patterns,
             pattern_banks: [0; 8],
-            names: Box::new([NAMES_AT_POWER_ON; 0x1000]),
+            names: vec![NAMES_AT_POWER_ON; 0x1000].into(),
             name_banks: if cartridge.side_by_side { VERTICAL } else { HORIZONTAL },
             four_screens: cartridge.four_screens,
             work: vec![0; cartridge.work.next_multiple_of(0x2000)].into(),
@@ -196,7 +199,12 @@ impl Memory {
         io.io(&mut self.work_bank);
         io.io(&mut self.work_readable);
         io.io(&mut self.work_writable);
-        io.io(&mut self.names);
+        if let Some((four, more)) = self.names.split_first_chunk_mut::<0x1000>() {
+            io.io(four);
+            if !more.is_empty() {
+                io.bytes(more);
+            }
+        }
         let mut sizes = (self.patterns.len(), self.work.len());
         io.io(&mut sizes);
         if sizes != (self.patterns.len(), self.work.len()) {
@@ -213,7 +221,7 @@ impl Memory {
         let work = self.work.is_empty() || inside(&[self.work_bank], 0x2000, self.work.len());
         if !inside(&self.program_banks, 0x2000, self.program.len())
             || !inside(&self.pattern_banks, 0x400, self.patterns.len())
-            || self.name_banks.iter().any(|&bank| bank > 3)
+            || self.name_banks.iter().any(|&bank| usize::from(bank) >= self.names.len() / 0x400)
             || !work
             || self.work.is_empty() && (self.work_readable || self.work_writable)
         {
