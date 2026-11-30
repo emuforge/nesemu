@@ -50,13 +50,23 @@ its problems here, and not to them.
     `NstBoardCaltron`, `NstBoardRumbleStation`, `NstBoardAe`, `NstBoardAveD1012`,
     `NstBoardBmcFk23c`, `NstBoardBmcSuper24in1`, `NstBoardGouder`, `NstBoardKasing`,
     `NstBoardNitra`, `NstBoardSachenDaheng`, `NstBoardSachenStreetHeroes`,
-    `NstBoardTxcTw`, `NstBoardUnl158b`, `NstBoardUnlXzy`, `NstBoardWaixing` and
-    `NstBoardWaixingSecurity` in `source/core/board`, and
+    `NstBoardTxcTw`, `NstBoardUnl158b`, `NstBoardUnlXzy`, `NstBoardWaixing`,
+    `NstBoardWaixingSecurity`,
+    `NstBoardSachenS8259`, `NstBoardSachen74x374`, `NstBoardSachenTca01`,
+    `NstBoardSachenTcu`, `NstBoardSachenSa72007`, `NstBoardTxc`,
+    `NstBoardTxcPoliceman`, `NstBoardTxcMxmdhtwo`, `NstBoardNtdec`,
+    `NstBoardUnlCc21`, `NstBoardOpenCorp`, `NstBoardMagicKidGoogoo`,
+    `NstBoardDreamtech`, `NstBoardNanjing`, `NstBoardWaixingFfv`,
+    `NstBoardWaixingSgzlz`, `NstBoardWaixingZs`, `NstBoardHenggedianzi`,
+    `NstBoardBmc1200in1`, `NstBoardBmcSuperHiK300in1`, `NstBoardRcm`,
+    `NstBoardCneShlz`, `NstBoardCneDecathlon` and `NstBoardCnePsb` in
+    `source/core/board`, and
     `source/core/NstTimer.hpp`;
   - the colours (`crates/nesemu-core/src/palette.rs`), from
     `source/core/NstVideoRenderer.cpp`;
   - what players use (`crates/nesemu-core/src/input.rs`), from `NstInpAdapter`,
-    `NstInpPad`, `NstInpPaddle`, `NstInpPowerPad` and `NstInpZapper` in
+    `NstInpFamilyKeyboard` (without its data recorder), `NstInpPad`, `NstInpPaddle`,
+    `NstInpPowerPad` and `NstInpZapper` in
     `source/core/input`, and `source/core/NstCartridgeInes.cpp`;
   - that two games in `crates/nesemu-core/src/four_players.rs` are for four players, from
     `NstDatabase.xml`;

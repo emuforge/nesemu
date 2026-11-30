@@ -1,6 +1,6 @@
 //! What can be plugged in, and what the players do with it.
 //!
-//! Ported from Nestopia's `NstInpAdapter`, `NstInpPad`, `NstInpPaddle`, `NstInpPowerPad`,
+//! Ported from Nestopia's `NstInpAdapter`, `NstInpFamilyKeyboard`, `NstInpPad`, `NstInpPaddle`, `NstInpPowerPad`,
 //! `NstInpZapper` and `NstCartridgeInes` (`ATTRIBUTION.md`).
 
 use crate::four_players;

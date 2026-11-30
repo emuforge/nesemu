@@ -12,15 +12,20 @@ use crate::{
     boards::any::Any,
     boards::bandai::{Fcg, Karaoke, OekaKids},
     boards::banks::{G101, Namco340, Sunsoft4, Tc0190, Vrc1, Vrc7, X1005, X1017},
-    boards::camerica::Camerica,
+    boards::camerica::{Camerica, GoldenFive},
+    boards::china::{Fs305, G0151, Latched},
     boards::counters::{Fme7, H3001, Ss88006, Sunsoft3},
     boards::few::{self, Few, Yc0309},
     boards::konami::{Vrc3, Vrc24},
+    boards::korea::{Daou, Googoo, Igo},
     boards::latches::Latch,
     boards::mmc3_like::Mmc3Like,
     boards::mmc5::Mmc5,
-    boards::multicarts::{Action52, D1012, Multicart},
+    boards::multicarts::{Action52, D1012, Multicart, SuperHik},
     boards::n163::N163,
+    boards::nanjing::{Cy2000, Fc001},
+    boards::ntdec::{Asder, Tc112},
+    boards::sachen::{Checked, Sachen, Tca01},
     boards::shared::Shared,
     boards::tengen::Rambo1,
     boards::vrc5::Vrc5,
@@ -1258,6 +1263,8 @@ pub fn load_in(
             let chip = Vrc24::<true>::of(c.mapper, submapper);
             rare(&c, chip.ok_or(LoadError::Mapper(c.mapper))?, made)?
         }
+        // Larger games have another board, which the number was once for.
+        (27, _) if c.program.len() > 0x8000 => return Err(LoadError::Mapper(27)),
         (32, 1) => rare(&c, G101::ONE_SCREEN, made)?,
         (32, _) => rare(&c, G101::NEW, made)?,
         (33, _) => rare(&c, Tc0190::<false>::NEW, made)?,
@@ -1291,11 +1298,36 @@ pub fn load_in(
             let c = Cartridge { pattern_ram: 0x8000, ..c };
             on(Banked::new(&c, OekaKids::NEW)?, made)
         }
+        (104, _) => rare(&c, GoldenFive::NEW, made)?,
+        (112, _) => rare(&c, Asder::NEW, made)?,
         (118, _) => on(Banked::new(&c, Mmc3::TXSROM)?, made),
         (119, _) => on(Banked::new(&c, Mmc3::TQROM)?, made),
+        (36 | 132 | 136 | 147 | 172 | 173, _) => {
+            let board = Checked::of(c.mapper).ok_or(LoadError::Mapper(c.mapper))?;
+            rare(&c, board, made)?
+        }
+        (137..=139 | 141 | 150, _) => {
+            let board = Sachen::of(c.mapper).ok_or(LoadError::Mapper(c.mapper))?;
+            rare(&c, board, made)?
+        }
+        (143, _) => rare(&c, Tca01, made)?,
         (155, _) => on(Banked::new(&c, Mmc1::MMC1A)?, made),
+        (156, _) => rare(&c, Daou::NEW, made)?,
         (158, _) => on(Banked::new(&c, Rambo1::M158)?, made),
+        (163, 0) => on(Banked::new(&c, Fc001::NEW)?, made),
+        (164, _) => rare(&c, Cy2000::NEW, made)?,
+        // A file for two ROMs, of which the second is there first.
+        (242, _) if c.program.len() > 0x8_0000 => return Err(LoadError::Mapper(242)),
+        (177 | 227 | 241 | 242, submapper) => {
+            let board = Latched::of(c.mapper, submapper).ok_or(LoadError::Mapper(c.mapper))?;
+            rare(&c, board, made)?
+        }
+        // The others have a speech chip, or solder pads that are read.
+        (178, 0 | 1) => rare(&c, Fs305::NEW, made)?,
         (188, _) => rare(&c, Karaoke, made)?,
+        (190, _) => rare(&c, Googoo, made)?,
+        (193, _) => rare(&c, Tc112, made)?,
+        (212, _) => rare(&c, SuperHik, made)?,
         (228, _) => rare(&c, Action52, made)?,
         (234, _) => on(Banked::new(&c, D1012::NEW)?, made),
         (290, _) => rare(&c, Few::ASDER, made)?,
@@ -1304,6 +1336,8 @@ pub fn load_in(
             let c = few::sachen_3014(c).ok_or(LoadError::Size)?;
             rare(&c, Few::SACHEN_3014, made)?
         }
+        (246, _) => on(Banked::new(&c, G0151::NEW)?, made),
+        (521, _) => rare(&c, Igo, made)?,
         (547, _) => on(Vrc5::new(&c)?, made),
         (552, _) => rare(&c, X1017::M552, made)?,
         (553, _) => on(Nrom::new(&few::sachen_3013(c).ok_or(LoadError::Size)?)?, made),
@@ -1468,13 +1502,13 @@ mod tests {
         ];
         let file = |mapper: u16| {
             let (banks, patterns) = match mapper {
-                0 => (2, 1),
+                0 | 27 => (2, 1),
                 13 => (2, 0),
                 533 => (2, 2),
                 547 => (40, 16),
                 553 => (1, 1),
                 558 => (8, 0),
-                96 | 153 | 157 | 188 => (8, 0),
+                96 | 153 | 157 | 163 | 177 | 188 | 227 | 241 | 521 => (8, 0),
                 _ => (8, (mapper % 2) as u8 * 4),
             };
             let mut file = vec![
@@ -1516,7 +1550,9 @@ mod tests {
             184, 185, 207, 21, 22, 23, 25, 65, 67, 68, 73, 210, 16, 24, 26, 82, 85, 96, 153, 155,
             157, 159, 188, 290, 299, 533, 552, 547, 553, 558, 64, 158, 71, 232, 11, 38, 79, 113,
             133, 144, 148, 41, 46, 228, 234, 74, 115, 176, 189, 192, 208, 224, 249, 250, 258, 262,
-            268, 334, 512, 516,
+            268, 334, 512, 516, 27, 36, 81, 104, 112, 132, 136, 137, 138, 139, 141, 143, 145, 147,
+            150, 156, 163, 164, 172, 173, 177, 178, 190, 193, 212, 216, 227, 240, 241, 242, 244,
+            246, 521,
         ]
         .map(|mapper| (mapper, file(mapper)))
         .into()
@@ -1885,7 +1921,7 @@ mod tests {
         assert_eq!(shapes, RECORDED);
     }
 
-    const RECORDED: [(u16, u64); 104] = [
+    const RECORDED: [(u16, u64); 137] = [
         (0, 11869675149136531215),
         (1, 8488235150602102843),
         (2, 17063003863119921987),
@@ -1989,6 +2025,39 @@ mod tests {
         (334, 8562561960323020084),
         (512, 17892464488995481222),
         (516, 8562561960323020084),
+        (27, 5490403243654688323),
+        (36, 3942705910406734804),
+        (81, 5490403243654688323),
+        (104, 14912382044450961868),
+        (112, 7063508807168565572),
+        (132, 3942705910406734804),
+        (136, 3942705910406734804),
+        (137, 5643475070600856644),
+        (138, 7063508807168565572),
+        (139, 5643475070600856644),
+        (141, 5643475070600856644),
+        (143, 5490403243654688323),
+        (145, 5490403243654688323),
+        (147, 12349079413267736276),
+        (150, 7063508807168565572),
+        (156, 2275677044720448611),
+        (163, 10904815734800974460),
+        (164, 15688069948618075487),
+        (172, 3942705910406734804),
+        (173, 12349079413267736276),
+        (177, 17063003863119921987),
+        (178, 14912382044450961868),
+        (190, 17063003863119921987),
+        (193, 5490403243654688323),
+        (212, 17063003863119921987),
+        (216, 17063003863119921987),
+        (227, 17063003863119921987),
+        (240, 17063003863119921987),
+        (241, 17063003863119921987),
+        (242, 17063003863119921987),
+        (244, 17063003863119921987),
+        (246, 15148552637063559982),
+        (521, 17063003863119921987),
         (4, 4549470614421176727),
     ];
 }
