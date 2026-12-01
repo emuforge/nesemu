@@ -29,8 +29,9 @@ label ends with `-local`.
 
 ## What is published besides builds
 
-- **This documentation** is on emuforge.org after the site's next build, which is
-  hourly.
+- **This documentation,** and the build that **Nightly** goes to on nesemu's page, are on
+  emuforge.org after the site's next build. One is hourly, and
+  one starts after each CI run that passed once emuforge has its `SITE_TOKEN` secret.
 - **Compatibility results** are published by a person, after a sweep whose pictures
   were looked at
   ([publish results](https://github.com/emuforge/harness/blob/main/guides/playbooks/publish-results.md)).
