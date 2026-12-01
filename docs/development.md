@@ -6,6 +6,7 @@ You need the Rust toolchain that `rust-toolchain.toml` names.
 cargo build --release
 cargo test --workspace
 tools/check.sh          # everything CI runs; before every push
+tools/check.sh clippy   # only one of its parts: format, clippy, tests, licenses or markdown
 ```
 
 The app, its menu and savestates are forge's, at the commit that the `Cargo.toml`
