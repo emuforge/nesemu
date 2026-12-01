@@ -63,7 +63,7 @@ its problems here, and not to them.
     `source/core/board`, and
     `source/core/NstTimer.hpp`;
   - the colours (`crates/nesemu-core/src/palette.rs`), from
-    `source/core/NstVideoRenderer.cpp`;
+    `source/core/NstVideoRenderer.cpp` and `source/core/api/NstApiVideo.cpp`;
   - what players use (`crates/nesemu-core/src/input.rs`), from `NstInpAdapter`,
     `NstInpFamilyKeyboard` (without its data recorder), `NstInpPad`, `NstInpPaddle`,
     `NstInpPowerPad` and `NstInpZapper` in

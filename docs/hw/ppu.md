@@ -37,5 +37,14 @@ else. *Juvei Quest* reads a table that it has not cleared if they do not.
 
 ## Colours
 
-`palette.rs` makes colours as Nestopia's standard decoder does, with the three bits
+`palette.rs` makes colours as Nestopia's canonical decoder does, with the three bits
 of `$2001` that tint the picture. There is no other palette, and no NTSC filter.
+
+- **It was wrong until 2026-11-30:** every hue was turned by 15 degrees. The sky of *Super Mario
+  Bros.* (`$22`) was purple (172, 130, 255), and is 146, 144, 255 on the base and now here. An earlier
+  comparison missed it, as it looked at one byte of each dot. Then all three bytes were the same in
+  80 pictures from 16 games, with 46 colours. The colours that the tints make were not compared that way.
+- **No palette is the one that is right.** The console sends a signal, and each television
+  makes its own colours of it
+  ([NESdev](https://www.nesdev.org/wiki/PPU_palettes)). The base's core can choose others, and
+  starts with another one. AccuracyCoin does not test colours.

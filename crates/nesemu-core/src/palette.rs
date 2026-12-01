@@ -1,13 +1,15 @@
 //! The colours that a television makes of the PPU's signal.
 //!
-//! Ported from Nestopia's `NstVideoRenderer.cpp` (`ATTRIBUTION.md`), with its standard decoder.
+//! Ported from Nestopia's `NstVideoRenderer.cpp`, with the decoder that `NstApiVideo.cpp` calls
+//! canonical (`ATTRIBUTION.md`).
 
 use std::f64::consts::PI;
 
 const LOW: [f64; 4] = [-0.12, 0.00, 0.31, 0.72];
 const HIGH: [f64; 4] = [0.40, 0.68, 1.00, 1.00];
-/// The angle and gain of red, green and blue.
-const AXES: [(f64, f64); 3] = [(90.0, 0.570), (236.0, 0.351), (0.0, 1.015)];
+/// The angle and gain of red, green and blue. The base also has these gains with angles that are
+/// 15 degrees less, but those are for palettes that are already red, green and blue.
+const AXES: [(f64, f64); 3] = [(105.0, 0.570), (251.0, 0.351), (15.0, 1.015)];
 const HUE: f64 = 33.0;
 const TINTS: [f64; 8] = [0.0, 6.0, 10.0, 8.0, 2.0, 4.0, 0.0, 0.0];
 
@@ -63,6 +65,12 @@ mod tests {
         assert!(g > r && g > b, "green: {r} {g} {b}");
         let [r, g, b] = colors[0x12];
         assert!(b > r && b > g, "blue: {r} {g} {b}");
+    }
+
+    /// What the base's core shows with its canonical palette, seen in all three of a dot's bytes.
+    #[test]
+    fn the_sky_of_super_mario_bros_is_the_bases_and_not_purple() {
+        assert_eq!(colors()[0x22], [146, 144, 255]);
     }
 
     #[test]
