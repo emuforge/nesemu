@@ -55,6 +55,24 @@ groups of instructions, and not after each one, gave about 1%. It was left out.
 | **States are copied in blocks,** into memory that is used again | The bytes are the same. This is forge's, for all emulators |
 | **Frames can run without a picture or sound** (`Nes::set_headless`), for programs that try many inputs | All that a game can see is the same. A light gun sees the picture, so it is still made when one is plugged in |
 
+## The app's sound
+
+On Linux, the app's sound now goes to PulseAudio and PipeWire through forge's own small client.
+The client library it used before cleared 1 MiB before each read of the sound server's messages,
+469 times a second, and asked the server for the time after each request. Now there is one read and
+one write for each of the 94 requests a second. The core and its sound are the same.
+
+| % of one CPU core | Before | After |
+|---|---|---|
+| The whole app | 3.70 and 3.69 | 2.49 and 2.43 |
+| Its sound threads | 1.37 and 1.41 | 0.17 and 0.13 |
+
+This is the app's CPU time, with the kernel's, in two alternating runs of each build on one computer
+on 2026-12-01: *Super Mario Bros.* from power-on without buttons, for 22 seconds at normal speed, in a
+window. No frame was late. Music was playing in another program. The sound was not judged by ear for
+these numbers, and its delay was not measured. The old client also stopped for good when a signal
+interrupted its wait, as when the app is stopped and goes on. The new one goes on.
+
 ## Which boards get what
 
 Each board says what it needs with constants

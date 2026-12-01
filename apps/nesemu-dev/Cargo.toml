@@ -18,4 +18,4 @@ shadow = ["nesemu-core/shadow"]
 
 [dependencies]
 nesemu-core = { path = "../../crates/nesemu-core" }
-forge-app = { git = "https://github.com/emuforge/forge", rev = "cc155af01ee1c84ccda891aa2f9da619efa4aaca" }
+forge-app = { git = "https://github.com/emuforge/forge", rev = "9e0b104c0fd5bbe60f14861ee108df104550a765" }

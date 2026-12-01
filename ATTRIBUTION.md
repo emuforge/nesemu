@@ -84,8 +84,11 @@ No code or text is from it.
 ## In the app
 
 - **forge,** emuforge's shared parts, with xbemu's menu and savestates:
-  <https://github.com/emuforge/forge>, GPL-3.0-or-later. The menu's font is from
+  <https://github.com/emuforge/forge>, MPL-2.0. The menu's font is from
   `font8x8` by Daniel Hepper, in the public domain.
+- **The `pulseaudio` crate** by Colin Marc, MIT, makes and reads the messages for
+  PulseAudio and PipeWire, in forge's sound on Linux:
+  <https://github.com/colinmarc/pulseaudio-rs>.
 - **The gamepad mappings** that `gilrs` has are from the SDL game controller
   database.
 - This software is based in part on the work of the Independent JPEG Group
