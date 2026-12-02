@@ -4,6 +4,7 @@
 
 use std::process::ExitCode;
 
+use forge_app::screen::Screen;
 use forge_app::standalone::{self, Button, Console, Emulator, PLAYERS, Pointer, Setting, Values};
 use nesemu_core::board::Cartridge;
 use nesemu_core::console::{self, Nes};
@@ -76,6 +77,8 @@ static SETTINGS: [Setting; 3] = [
         default: 0,
         // It is which console it is.
         at_reset: true,
+        on_controls: false,
+        excludes: "",
     },
     Setting {
         name: "controllers",
@@ -92,6 +95,8 @@ static SETTINGS: [Setting; 3] = [
         ]),
         default: 0,
         at_reset: false,
+        on_controls: false,
+        excludes: "",
     },
     Setting {
         name: "dots",
@@ -100,6 +105,8 @@ static SETTINGS: [Setting; 3] = [
         values: Values::Choice(&["1:1", "8:7"]),
         default: 0,
         at_reset: false,
+        on_controls: false,
+        excludes: "",
     },
 ];
 
@@ -235,11 +242,13 @@ impl Console for Game {
         }
     }
 
-    fn picture(&self, rgba: &mut Vec<u8>) -> (u32, u32) {
-        rgba.clear();
-        let color = |&dot: &u16| self.colors[usize::from(dot & 511)];
-        rgba.extend(self.nes.picture().iter().flat_map(color));
-        (WIDTH as u32, HEIGHT as u32)
+    fn present(&mut self, screen: &mut Screen<'_>) -> Result<(), String> {
+        // Each dot is written once, where the screen wants it.
+        let into = screen.pixels(WIDTH as u32, HEIGHT as u32);
+        for (out, &dot) in into.as_chunks_mut().0.iter_mut().zip(self.nes.picture()) {
+            *out = self.colors[usize::from(dot & 511)];
+        }
+        Ok(())
     }
 
     fn square(&self) -> f64 {
@@ -371,9 +380,10 @@ mod tests {
         (0..3).for_each(|_| game.run_frame([0; PLAYERS]));
         assert_eq!(game.sound().len(), 2 * game.nes.sound().len());
         assert!(game.sound().chunks(2).all(|sides| sides[0] == sides[1]));
-        let mut rgba = vec![1, 2, 3];
-        assert_eq!(game.picture(&mut rgba), (256, 240));
+        let (mut rgba, mut scratch) = (vec![1, 2, 3], Vec::new());
+        game.present(&mut Screen::in_memory(&mut rgba, &mut scratch)).unwrap();
         assert_eq!(rgba.len(), 256 * 240 * 4);
+        assert!(rgba.chunks(4).all(|dot| dot[3] == 0xff));
         assert!((game.square() - 256.0 / 240.0 * 8.0 / 7.0).abs() < 1e-9);
     }
 }
