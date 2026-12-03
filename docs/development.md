@@ -48,6 +48,17 @@ together. The searches for tool-assisted runs that `nesemu-dev search` measures 
 `Nes::set_headless`, `Nes::load_own` and `Nes::save_to`. **A D-pad lets go of both
 opposite directions when they are held together,** and some such runs need that.
 
+## The Android app
+
+The app is a library (`apps/nesemu/src/lib.rs`), which forge's activity runs on Android, and which a front end with several cores links (`CORE`, without the `activity` feature). Every pre-release has the APK (`nesemu-<commit>-arm64-android.apk`), signed with emuforge's key for apps installed by hand. To build it, with the Android SDK, its NDK, the `aarch64-linux-android` target and `cargo-ndk`:
+
+```sh
+../forge/tools/android-apk.sh nesemu org.emuforge.nesemu nesemu target/android/nesemu.apk
+adb install -r target/android/nesemu.apk
+```
+
+Started from its icon, it asks for a game with the system's file picker, and reads only that file. `adb shell am start -n org.emuforge.nesemu/org.emuforge.app.ForgeActivity --esa args '<game>,--log,debug'` starts it with a game in its own folder on the phone (`/sdcard/Android/data/org.emuforge.nesemu/files`, where `log.txt` is too). The icon is `packaging/android`, which `../forge/tools/android-icon.sh assets/logo/nesemu-icon.svg` makes from the logo.
+
 ## This documentation
 
 It is the Markdown in `docs/`, and emuforge.org makes the pages. A new page goes
