@@ -21,6 +21,10 @@ target/release/nesemu GAME [--fullscreen] [--volume N] [--data-dir DIR] [--frame
     [--screenshot-at N] [--screenshot-dir DIR] [--state STATE] [--log LEVEL]
 ```
 
+`cargo build --release -p nesemu-libretro` makes the libretro core, `target/release/libnesemu_libretro.so`
+on Linux, and forge's `forge-libretro-check LIBRARY GAME` plays it without a window and checks
+its frames, a state, and loading it again.
+
 Its saves, states, screenshots, `settings.txt` and `controls.txt` are in `~/.local/share/nesemu` on
 Linux. With `--frames`, it says how long it took, how often it was late, and how
 often there was too little sound. For unattended runs, use `--volume 0` and a

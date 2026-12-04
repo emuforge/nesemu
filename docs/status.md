@@ -54,7 +54,7 @@ and what is missing here. Take a row out when a test shows that it is kept.
 | | Missing |
 |---|---|
 | 1. The interface | all of it: it comes with this core |
-| 2. One binary | there is only a standalone app, and the wrapping is not there yet |
+| 2. One binary | libretro is a second library beside the program (`apps/nesemu-libretro`), and not the same file; forge's wrapping for one file is not there yet |
 | 3. Stands alone, steps aside | the app is the only mode |
 | 4. Button mapping | the menu can change every button, but the mapping is the app's own (`controls.txt`), and is the same for all games, gamepads and players |
 | 5. The base and settings | parts of the base ([Features](features.md)). The list of settings is the app's, and no front end can read it |

@@ -84,6 +84,22 @@ console, or with damage in it is refused, and the game goes on as it was.
 On Linux, all of this is in `~/.local/share/nesemu`. Use `--data-dir` for another
 folder.
 
+## In a libretro front end
+
+nesemu is also a libretro core, for RetroArch and other libretro front ends. It is the library
+beside the program (`libnesemu_libretro.so` on Linux), and this puts it, with its `.info`, in the
+front end's folder of cores:
+
+```
+nesemu --install-libretro ~/.config/retroarch/cores
+```
+
+There, the front end has the window, sound, gamepads and menu. nesemu's settings are its core
+options. The RetroPad is the standard pad, by position: its B, at the bottom, is the NES's B, and
+its A, on the right, is the NES's A. A light gun, a Power Pad or a paddle cannot be used through
+libretro yet. A game's own saves are in the front end's save folder, in `nesemu/saves`, as the app
+keeps them in its own folder. Savestates are the front end's.
+
 ## NTSC, PAL and Dendy
 
 With `Region` on Auto, a game runs on a PAL console or on a Dendy when its NES 2.0

@@ -7,12 +7,14 @@
 | `crates/nesemu-core` | the console. It has no window, sound device, gamepad, clock or files, and no `unsafe` |
 | `apps/nesemu` | what the NES is, for [forge](https://github.com/emuforge/forge)'s standalone app (`forge-app`): its buttons, settings and devices. The whole app is forge's |
 | `apps/nesemu-lab` | [the compatibility lab](../apps/nesemu-lab/README.md), without a window |
+| `apps/nesemu-libretro` | nesemu as a libretro core: one line, which gives forge's adapter the app's core |
 
 A front end loads a game with `console::load`, and then uses the `Nes` trait: it
 gives `run_frame` an `Input`, and takes the picture and the sound that the frame
 made. `rate` says how many frames there are in a second. **The same game, input and
-first memory give the same output on every machine.** emuforge's shared interface
-for cores and its libretro layer are not here yet ([Status](status.md)).
+first memory give the same output on every machine.** Its libretro core is forge's adapter over
+the app's console (`apps/nesemu-libretro`), and emuforge's shared interface for cores is not here
+yet ([Status](status.md)).
 
 Inside the core:
 

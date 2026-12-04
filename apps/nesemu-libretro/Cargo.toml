@@ -1,0 +1,22 @@
+[package]
+name = "nesemu-libretro"
+description = "nesemu as a libretro core: forge's libretro adapter over nesemu's core."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# A library that libretro front ends load: `nesemu --install-libretro DIR` puts it there.
+[lib]
+name = "nesemu_libretro"
+crate-type = ["cdylib"]
+
+[dependencies]
+nesemu = { path = "../nesemu", default-features = false }
+forge-libretro = { git = "https://github.com/emuforge/forge", rev = "cab453a5ebe146ff9bf420e0e8987f2d450d4c9a" }

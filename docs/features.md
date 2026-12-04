@@ -9,7 +9,7 @@ that every emuforge core has, and emulates the Nintendo Entertainment System's h
 
 | Feature | State |
 |---|---|
-| One binary with standard wrapping: standalone, `--core`, C API and libretro | planned |
+| One binary with standard wrapping: standalone, `--core`, C API and libretro | started: libretro, from forge, as a second library beside the program ([using it](using.md#in-a-libretro-front-end)) |
 | A game from its file on the command line, and the base's options | done |
 | The menu overlay, from forge: pause, savestates, controls, settings, reset and quit | done |
 | Window and fullscreen, aspect ratio, VSync, frame rate on screen, screenshots | done |
