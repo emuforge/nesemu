@@ -1,8 +1,7 @@
 # NES and Famicom games, with little work for each frame
 
 nesemu plays games for the Nintendo Entertainment System and the Famicom, from America, Japan and
-Europe, and for the Dendy. It opens a `.nes` file, or a `.zip` with one in it. **Your own game is
-the only file it needs.**
+Europe, and for the Dendy. It opens a `.nes` file, or a `.zip` with one in it.
 
 It is early. Most cartridge games run, and disk games do not yet. [Using nesemu](using.md)
 has the keys and the settings, and [Status](status.md) says what works and what does not.
