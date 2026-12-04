@@ -20,4 +20,4 @@ activity = []
 
 [dependencies]
 nesemu-core = { path = "../../crates/nesemu-core" }
-forge-app = { git = "https://github.com/emuforge/forge", rev = "cab453a5ebe146ff9bf420e0e8987f2d450d4c9a" }
+forge-app = { git = "https://github.com/emuforge/forge", rev = "3bd2e617c51ff1e406669d71e4860d791d8362d8" }
