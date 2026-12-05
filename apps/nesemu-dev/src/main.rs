@@ -208,7 +208,8 @@ fn run(args: &[String]) -> Result<(), String> {
         "shot" => {
             let at = get("--at").unwrap_or("0").split(',').map(str::parse);
             let at = at.collect::<Result<Vec<usize>, _>>().map_err(|e| format!("--at: {e}"))?;
-            let (mut nes, colors) = (new()?, palette::colors());
+            let mut nes = new()?;
+            let colors = palette::colors(nes.region());
             for frame in 0..=at.iter().copied().max().unwrap_or(0) {
                 play.step(&mut *nes, frame);
                 if at.contains(&frame) {

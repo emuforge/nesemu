@@ -36,5 +36,8 @@ that every emuforge core has, and emulates the Nintendo Entertainment System's h
 Everything else is an
 [extra](https://github.com/emuforge/harness/blob/main/guides/commandments.md#extras):
 an optional crate that plugs in. The plug points that nesemu has are named here.
-There are none yet. Playing back movies to test
-the core is the lab's work.
+Playing back movies to test the core is the lab's work.
+
+| Extra | What it does | How it plugs in |
+|---|---|---|
+| Palettes (`extras/palettes`) | the base's palettes by name, and the player's own `.pal` files ([using](using.md#palettes)) | the app's colours for the picture's 512 numbers, and its setting "Palette", a setting of files. It is in every build that is published; `--no-default-features` leaves it out ([development](development.md)) |

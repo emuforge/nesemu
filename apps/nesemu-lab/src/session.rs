@@ -120,7 +120,7 @@ fn measure(other: &mut dyn Nes, state: &[u8], pair: [u8; 2]) -> Option<Control> 
     if changed.len() < CHANGED {
         return None;
     }
-    let colors = palette::colors();
+    let colors = palette::colors(other.region());
     let print = |picture: &Vec<u16>| {
         let dots = changed.iter().flat_map(|&dot| {
             let [r, g, b] = colors[usize::from(picture[dot] & 511)];
@@ -156,7 +156,7 @@ fn print_of(rgb: &[u8]) -> Option<Print> {
 
 /// The picture's colours, three bytes for each dot.
 fn rgb_of(nes: &dyn Nes) -> Vec<u8> {
-    let colors = palette::colors();
+    let colors = palette::colors(nes.region());
     nes.picture().iter().flat_map(|&dot| colors[usize::from(dot & 511)]).collect()
 }
 

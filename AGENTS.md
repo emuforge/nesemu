@@ -40,8 +40,11 @@ work together. They all hold here. MUST, SHOULD and MAY are used as in RFC 2119.
   and stays pure. If it is a stepped core, that has rewind and fast forward, from
   forge. Anything else (HD textures, shaders, frame rate changes, cheats) is an
   [extra](https://github.com/emuforge/harness/blob/main/guides/commandments.md#extras):
-  welcome as an optional crate that plugs in, here in `extras/<name>` (with its
-  own workspace and lock file) or elsewhere. Nothing in `crates/` depends on it.
+  welcome as an optional crate that plugs in, here in `extras/<name>` or elsewhere.
+  Nothing in `crates/` depends on it. One that an owner adds is a workspace member that
+  the app has through a Cargo feature that is on by default, and is in every build that is
+  published (`extras/palettes`, feature `palettes`); any other has its own workspace and
+  lock file.
 - There is one
   [standard build](https://github.com/emuforge/harness/blob/main/guides/commandments.md#the-standard-build),
   and its speed is measured automatically. No Cargo feature or environment

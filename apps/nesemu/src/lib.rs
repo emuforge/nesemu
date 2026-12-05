@@ -7,8 +7,10 @@
 #![deny(unsafe_code)]
 
 use forge_app::screen::Screen;
+#[cfg(feature = "palettes")]
+use forge_app::standalone::Files;
 use forge_app::standalone::{
-    Button, Console, Core, Emulator, Opens, PLAYERS, Pointer, Setting, Values,
+    Button, Console, Core, Emulator, Opens, PLAYERS, Pointer, Setting, Start, Values,
 };
 use nesemu_core::board::Cartridge;
 use nesemu_core::console::{self, Nes};
@@ -71,8 +73,30 @@ const MAT: [&str; 12] = [
 const REGION: usize = 0;
 const CONTROLLERS: usize = 1;
 const DOTS: usize = 2;
+/// Only with the extra `palettes`.
+#[cfg(feature = "palettes")]
+const PALETTE: usize = 3;
 
-static SETTINGS: [Setting; 3] = [
+/// The settings, and the palette's after them with the extra `palettes`.
+#[cfg(feature = "palettes")]
+static SETTINGS: [Setting; 4] = [OWN[0], OWN[1], OWN[2], PALETTE_SETTING];
+#[cfg(not(feature = "palettes"))]
+static SETTINGS: [Setting; 3] = OWN;
+
+/// nesemu's own colours, the base's palettes by name, or the player's `.pal` files in `palettes/`
+/// of the data folder (the extra `palettes`).
+#[cfg(feature = "palettes")]
+const PALETTE_SETTING: Setting = Setting {
+    name: "palette",
+    label: "Palette",
+    values: Values::Files(Files::new(&nesemu_palettes::NAMES, nesemu_palettes::FOLDER)),
+    default: 0,
+    at_reset: false,
+    on_controls: false,
+    excludes: "",
+};
+
+const OWN: [Setting; 3] = [
     Setting {
         name: "region",
         label: "Region",
@@ -133,7 +157,7 @@ What is plugged in is what the game's header says, or what the menu says:
                       is 0 there. STOP is End, KANA Page Down, GRPH left Alt, HOME Home
                       Keys that are buttons of the controller press those too
   There is no double click while the mouse is one of these.",
-    load: |game, settings| Ok(Box::new(Game::load(game, settings)?)),
+    load: |game, start| Ok(Box::new(Game::load(game, start)?)),
 };
 
 /// The console that a value of the setting is, unless it is the header's.
@@ -185,12 +209,16 @@ struct Game {
     /// What the devices do. The controllers' buttons come with each frame.
     input: Input,
     colors: Box<[[u8; 4]; 512]>,
+    /// The palette's choices and the player's files (the extra `palettes`).
+    #[cfg(feature = "palettes")]
+    palettes: Option<Files>,
     /// The sound of the last frame, which has one channel, for both sides.
     sound: Vec<i16>,
 }
 
 impl Game {
-    fn load(game: &[u8], settings: &[i32]) -> Result<Self, String> {
+    fn load(game: &[u8], start: &Start) -> Result<Self, String> {
+        let settings = start.settings();
         let cartridge = Cartridge::read(game).map_err(|e| e.to_string())?;
         let nes = console::load_in(game, 0, region(settings[REGION]));
         let nes = nes.map_err(|e| e.to_string())?;
@@ -201,14 +229,46 @@ impl Game {
             board: format!("{}, mapper {}", cartridge.board(), cartridge.mapper),
             wide_dots: false,
             input: Input::default(),
-            colors: Box::new(palette::colors().map(|[r, g, b]| [r, g, b, 0xff])),
+            colors: Box::new([[0; 4]; 512]),
+            #[cfg(feature = "palettes")]
+            palettes: start.files(PALETTE),
             sound: Vec::new(),
         };
+        *game.colors = rgba(&palette::colors(game.nes.region()));
         for setting in [CONTROLLERS, DOTS] {
             game.set(setting, settings[setting]);
         }
+        #[cfg(feature = "palettes")]
+        game.set(PALETTE, settings[PALETTE]);
         point(&mut game.input, Pointer::default());
         Ok(game)
+    }
+}
+
+/// Colours with an alpha of 255, as the screen takes them.
+fn rgba(colors: &[[u8; 3]; 512]) -> [[u8; 4]; 512] {
+    colors.map(|[r, g, b]| [r, g, b, 0xff])
+}
+
+#[cfg(feature = "palettes")]
+impl Game {
+    /// Takes a palette: nesemu's own (0), one of the base's by its place, or a file of the
+    /// player's. A file that cannot be used leaves nesemu's own, and the log says why.
+    fn choose_palette(&mut self, value: i32) {
+        let choice = usize::try_from(value).unwrap_or_default();
+        let file = self.palettes.and_then(|files| files.path(value));
+        let chosen = match file {
+            Some(path) => std::fs::read(&path)
+                .map_err(|e| e.to_string())
+                .and_then(|bytes| nesemu_palettes::from_file(&bytes))
+                .map_err(
+                    |why| log::warn!(target: "nesemu", "the palette {}: {why}", path.display()),
+                )
+                .ok(),
+            None => nesemu_palettes::colors(choice),
+        };
+        let colors = chosen.map_or_else(|| palette::colors(self.nes.region()), |colors| *colors);
+        *self.colors = rgba(&colors);
     }
 }
 
@@ -277,6 +337,8 @@ impl Console for Game {
         match setting {
             CONTROLLERS => self.nes.plug_in(controllers(value, self.made_for)),
             DOTS => self.wide_dots = value == 1,
+            #[cfg(feature = "palettes")]
+            PALETTE => self.choose_palette(value),
             _ => {}
         }
     }
@@ -359,9 +421,48 @@ mod tests {
         assert_eq!([-50, 0, 255, 400].map(at), [32, 32, 176, 176]);
     }
 
+    /// These values of the first settings, and the others at their defaults.
+    fn start(first: &[i32]) -> Start {
+        let all: Vec<i32> = SETTINGS
+            .iter()
+            .enumerate()
+            .map(|(i, s)| first.get(i).copied().unwrap_or(s.default))
+            .collect();
+        Start::for_tests(&all)
+    }
+
+    #[cfg(feature = "palettes")]
+    #[test]
+    fn the_palette_is_nesemu_s_own_one_of_the_base_s_or_a_file_and_a_wrong_file_leaves_nesemu_s() {
+        let own = rgba(&palette::colors(Region::Ntsc));
+        let mut game = Game::load(&game(), &start(&[1, 0, 0])).unwrap();
+        assert_eq!(*game.colors, own);
+        game.set(PALETTE, 1);
+        assert_eq!(*game.colors, rgba(&nesemu_palettes::colors(1).unwrap()));
+        // A file of the player's, after the choices
+        let folder = std::env::temp_dir().join(format!("nesemu-palette-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = |name: &str| folder.join(name);
+        std::fs::write(path("grey.pal"), [0x80; 192]).unwrap();
+        std::fs::write(path("short.pal"), [0x80; 100]).unwrap();
+        let folder_name: &'static str = folder.to_string_lossy().into_owned().leak();
+        let found = Files {
+            folder: folder_name,
+            found: &["grey.pal", "short.pal"],
+            ..Files::new(&nesemu_palettes::NAMES, "palettes")
+        };
+        game.palettes = Some(found);
+        let grey = nesemu_palettes::NAMES.len() as i32;
+        game.set(PALETTE, grey);
+        assert_eq!(game.colors[0x16], game.colors[0x2A], "every colour is the same grey");
+        game.set(PALETTE, grey + 1);
+        assert_eq!(*game.colors, own);
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
     #[test]
     fn the_settings_choose_the_console_and_what_is_plugged_in_or_the_header_does() {
-        let load = |settings: [i32; 3]| Game::load(&game(), &settings).unwrap();
+        let load = |settings: [i32; 3]| Game::load(&game(), &start(&settings)).unwrap();
         let auto = load([0; 3]);
         assert_eq!(
             (auto.nes.region(), auto.nes.controllers()),
@@ -384,7 +485,7 @@ mod tests {
     fn a_games_id_is_made_without_its_header() {
         let (mut other, game) = (game(), game());
         other[12] = 0;
-        let data = |file: &[u8]| Game::load(file, &[0; 3]).unwrap().data();
+        let data = |file: &[u8]| Game::load(file, &start(&[0; 3])).unwrap().data();
         assert_eq!(data(&game), game[16..]);
         assert_eq!(data(&other), data(&game));
     }
@@ -394,7 +495,7 @@ mod tests {
         for (i, key) in KEYBOARD.iter().enumerate() {
             assert!(!KEYBOARD[..i].contains(key), "{key}");
         }
-        let mut game = Game::load(&game(), &[0, 7, 0]).unwrap();
+        let mut game = Game::load(&game(), &start(&[0, 7, 0])).unwrap();
         assert_eq!(game.keys().len(), 72);
         let at = |key| KEYBOARD.iter().position(|known| *known == key).unwrap();
         game.set_keys(1 << at("Numpad8") | 1 << at("KeyE") | 1 << at("Insert"));
@@ -404,7 +505,7 @@ mod tests {
 
     #[test]
     fn both_sides_have_the_same_sound_and_each_dot_four_bytes() {
-        let mut game = Game::load(&game(), &[1, 0, 1]).unwrap();
+        let mut game = Game::load(&game(), &start(&[1, 0, 1])).unwrap();
         (0..3).for_each(|_| game.run_frame([0; PLAYERS]));
         assert_eq!(game.sound().len(), 2 * game.nes.sound().len());
         assert!(game.sound().chunks(2).all(|sides| sides[0] == sides[1]));

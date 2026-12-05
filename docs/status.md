@@ -58,7 +58,7 @@ and what is missing here. Take a row out when a test shows that it is kept.
 | 3. Stands alone, steps aside | the app is the only mode |
 | 4. Button mapping | the menu can change every button, but the mapping is the app's own (`controls.txt`), and is the same for all games, gamepads and players |
 | 5. The base and settings | parts of the base ([Features](features.md)). The list of settings is the app's, and no front end can read it |
-| 8. Pure and lean | it contains no extras. There is no speed standard, and no command that measures it |
+| 8. Pure and lean | its one extra, the palettes, is built into the app and does nothing until it is chosen. There is no speed standard, and no command that measures it |
 | 9. Proof | the lab (`apps/nesemu-lab`) plays back no movies itself and has no live sessions, and the accuracy run is not in CI |
 
 Commandments 6, 7 and 10 are followed so far, and have to stay so.

@@ -13,6 +13,12 @@ The app, its menu and savestates are forge's, at the commit that the `Cargo.toml
 files name (`rev`, the same in all of them). To change forge and nesemu together, use forge by
 its path while you work, and push forge first.
 
+**Extras** are in `extras/` and are workspace members. The app has each through a Cargo
+feature that is on by default, so every build that is published has them. To build without
+them: `cargo build --release -p nesemu --no-default-features --features activity` (the app
+without the palettes). `nesemu-libretro` names the features it takes. The core never depends on
+an extra, and the lab has none.
+
 On Linux, the app needs the development files of ALSA and udev (`libasound2-dev`
 and `libudev-dev` on Debian).
 

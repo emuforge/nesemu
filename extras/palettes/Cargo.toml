@@ -1,0 +1,13 @@
+[package]
+name = "nesemu-palettes"
+description = "An extra of nesemu: the base's palettes by name, and the player's own .pal files."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

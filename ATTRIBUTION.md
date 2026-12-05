@@ -62,8 +62,11 @@ its problems here, and not to them.
     `NstBoardCneShlz`, `NstBoardCneDecathlon` and `NstBoardCnePsb` in
     `source/core/board`, and
     `source/core/NstTimer.hpp`;
-  - the colours (`crates/nesemu-core/src/palette.rs`), from
-    `source/core/NstVideoRenderer.cpp` and `source/core/api/NstApiVideo.cpp`;
+  - the palettes of the extra (`extras/palettes`): the colour decoder and its five sets of axes,
+    the RGB PPU's palette and how a palette of 64 colours gets its tints, from
+    `source/core/NstVideoRenderer.cpp` and `source/core/api/NstApiVideo.cpp`, and the eleven
+    palettes of 64 colours in the libretro port's `libretro/palettes.hpp`, named as its
+    `libretro/libretro_core_options.h` names them. Who made those is below;
   - what players use (`crates/nesemu-core/src/input.rs`), from `NstInpAdapter`,
     `NstInpFamilyKeyboard` (without its data recorder), `NstInpPad`, `NstInpPaddle`,
     `NstInpPowerPad` and `NstInpZapper` in
@@ -74,6 +77,31 @@ its problems here, and not to them.
     `source/core/NstMachine.cpp` and `source/core/board/NstBoard.cpp`.
 
 Its license is in `licenses/nestopia-COPYING`.
+
+## The palettes of the extra
+
+`extras/palettes` has the palettes that its base has (above), and credits who made them:
+
+- **Royaltea:** made from an unmodified AV Famicom on a Sony PVM-2530 with RCA cables and
+  every setting at its default, as the commit that added it to the base says (Rupert
+  Carmichael, 2024-02-18, `8707e779`).
+- **The FBX palettes** (Digital Prime, Magnum, Smooth V2, Composite Direct, PVM-style D93,
+  NTSC hardware and NES Classic, fixed): by **FirebrandX**
+  (<https://www.firebrandx.com/nespalette.html>), as the base has them (`f3ec2e40`, 2025-11-08).
+- **The Wii Virtual Console's palettes,** as it was and restored: by **SuperrSonic**, added to the
+  base by the Wii VC Project (`d2eefab2`, 2025-04-24).
+- **PAL, the RGB PPU's palette, and the decoders** (Canonical, Consumer, Alternative and the Sony
+  CXA2025AS, US and JP): the base's own.
+
+## nesemu's own colours
+
+`crates/nesemu-core/src/palette.rs` is nesemu's own, and no table of colours is copied. It
+computes each colour from the voltages and phases on the NESdev Wiki's page
+[NTSC video](https://www.nesdev.org/wiki/NTSC_video) (lidnariq's measurements of a console, and
+the decoding formulas of SMPTE 170M that it gives). Its one strength of colour is fitted to
+**FirebrandX's "Composite Direct (FBX)"**, which they describe as an unmodified capture of a
+front-loader NES's composite output (<https://www.firebrandx.com/nespalette.html>), used as a
+measurement.
 
 ## Hardware documentation
 

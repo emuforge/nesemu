@@ -49,11 +49,30 @@ The menu has all of them, and keeps them in `settings.txt`.
 | Region | what the header says (Auto), NTSC, PAL or Dendy. **It is used after a reset** |
 | Plugged in | what the header says (Auto), two or four controllers (with the NES's or the Famicom's adapter), a light gun, a Power Pad or a paddle |
 | Square dots | with the aspect "Square", how wide a dot is for its height: 1:1, or 8:7 as on an NTSC television |
+| Palette | nesemu's own colours, one of the base's palettes, or a `.pal` file of yours ([below](#palettes)) |
 
 The aspect "8:7" of older builds is now "Square" with 8:7 dots, and has to be chosen
 again. Other settings, controls, saves and states are used as they were.
 
 `Reset game` turns the console off and on.
+
+## Palettes
+
+**nesemu's own colours** are the first choice: what a television makes of the console's
+signal, computed from measurements ([how](hw/ppu.md#colours)). The others are an extra, which
+every build that is published has:
+
+- **The base's palettes, by name:** Royaltea; the base's decoder as CXA2025AS (US), CXA2025AS
+  (JP), Consumer, Canonical and Alternative; RGB, the arcade PPU's; PAL; FirebrandX's Digital
+  Prime, Magnum, Smooth V2, Composite Direct, PVM-style D93, NTSC hardware and NES Classic
+  (fixed); and the Wii Virtual Console's, restored and as it was.
+- **Your own:** put `.pal` files in the folder `palettes` of the data folder
+  (`~/.local/share/nesemu/palettes` on Linux; nesemu makes it). They come after the others in
+  the menu, by their names, the next time a game is opened. A file has 64 colours (192 bytes),
+  whose tints nesemu makes as the base does, or all 512 (1,536 bytes). One that cannot be used
+  leaves nesemu's own colours, and the log says why.
+
+The choice is kept by its name, so a file is the same file when others are added.
 
 ## A light gun, a Power Pad or a paddle
 
@@ -98,7 +117,10 @@ There, the front end has the window, sound, gamepads and menu. nesemu's settings
 options. The RetroPad is the standard pad, by position: its B, at the bottom, is the NES's B, and
 its A, on the right, is the NES's A. A light gun, a Power Pad or a paddle cannot be used through
 libretro yet. A game's own saves are in the front end's save folder, in `nesemu/saves`, as the app
-keeps them in its own folder. Savestates are the front end's.
+keeps them in its own folder. Savestates are the front end's. The palette is a core option. Your
+own `.pal` files are in `nesemu/palettes` there too, or in the system folder's `nesemu/palettes`
+when the front end gives no save folder before a game is loaded (RetroArch does not): the log
+names the folder. The front end reads them once, when it loads the core.
 
 ## NTSC, PAL and Dendy
 

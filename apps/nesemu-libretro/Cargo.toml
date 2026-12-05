@@ -18,5 +18,5 @@ name = "nesemu_libretro"
 crate-type = ["cdylib"]
 
 [dependencies]
-nesemu = { path = "../nesemu", default-features = false }
-forge-libretro = { git = "https://github.com/emuforge/forge", rev = "3bd2e617c51ff1e406669d71e4860d791d8362d8" }
+nesemu = { path = "../nesemu", default-features = false, features = ["palettes"] }
+forge-libretro = { git = "https://github.com/emuforge/forge", rev = "3cc0b65727ac2e687c65242178a5e1cbdac69721" }
