@@ -145,6 +145,7 @@ pub static EMULATOR: Emulator = Emulator {
     commit: option_env!("EMUFORGE_BUILD_COMMIT"),
     files: &["nes"],
     buttons: &BUTTONS,
+    own_screen: false,
     settings: &SETTINGS,
     help: "\
 Keys: arrows or W A S D, X (A), Z (B), Enter (start), Backspace (select)

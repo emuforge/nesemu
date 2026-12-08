@@ -593,7 +593,7 @@ checksum = "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
 [[package]]
 name = "forge-app"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=3cc0b65727ac2e687c65242178a5e1cbdac69721#3cc0b65727ac2e687c65242178a5e1cbdac69721"
+source = "git+https://github.com/emuforge/forge?rev=5415b3ce01de003e7c2dc35ca9101dad01450a19#5415b3ce01de003e7c2dc35ca9101dad01450a19"
 dependencies = [
  "android-activity",
  "cpal",
@@ -620,7 +620,7 @@ dependencies = [
 [[package]]
 name = "forge-disc"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=3cc0b65727ac2e687c65242178a5e1cbdac69721#3cc0b65727ac2e687c65242178a5e1cbdac69721"
+source = "git+https://github.com/emuforge/forge?rev=5415b3ce01de003e7c2dc35ca9101dad01450a19#5415b3ce01de003e7c2dc35ca9101dad01450a19"
 dependencies = [
  "chd",
  "crc32fast",
@@ -631,7 +631,7 @@ dependencies = [
 [[package]]
 name = "forge-lab"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=3cc0b65727ac2e687c65242178a5e1cbdac69721#3cc0b65727ac2e687c65242178a5e1cbdac69721"
+source = "git+https://github.com/emuforge/forge?rev=5415b3ce01de003e7c2dc35ca9101dad01450a19#5415b3ce01de003e7c2dc35ca9101dad01450a19"
 dependencies = [
  "serde",
  "serde_json",
@@ -641,7 +641,7 @@ dependencies = [
 [[package]]
 name = "forge-libretro"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=3cc0b65727ac2e687c65242178a5e1cbdac69721#3cc0b65727ac2e687c65242178a5e1cbdac69721"
+source = "git+https://github.com/emuforge/forge?rev=5415b3ce01de003e7c2dc35ca9101dad01450a19#5415b3ce01de003e7c2dc35ca9101dad01450a19"
 dependencies = [
  "forge-app",
  "forge-disc",
@@ -654,12 +654,12 @@ dependencies = [
 [[package]]
 name = "forge-menu"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=3cc0b65727ac2e687c65242178a5e1cbdac69721#3cc0b65727ac2e687c65242178a5e1cbdac69721"
+source = "git+https://github.com/emuforge/forge?rev=5415b3ce01de003e7c2dc35ca9101dad01450a19#5415b3ce01de003e7c2dc35ca9101dad01450a19"
 
 [[package]]
 name = "forge-pulse"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=3cc0b65727ac2e687c65242178a5e1cbdac69721#3cc0b65727ac2e687c65242178a5e1cbdac69721"
+source = "git+https://github.com/emuforge/forge?rev=5415b3ce01de003e7c2dc35ca9101dad01450a19#5415b3ce01de003e7c2dc35ca9101dad01450a19"
 dependencies = [
  "log",
  "pulseaudio",
@@ -668,7 +668,17 @@ dependencies = [
 [[package]]
 name = "forge-state"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=3cc0b65727ac2e687c65242178a5e1cbdac69721#3cc0b65727ac2e687c65242178a5e1cbdac69721"
+source = "git+https://github.com/emuforge/forge?rev=5415b3ce01de003e7c2dc35ca9101dad01450a19#5415b3ce01de003e7c2dc35ca9101dad01450a19"
+
+[[package]]
+name = "forge-wasm"
+version = "0.1.0"
+source = "git+https://github.com/emuforge/forge?rev=5415b3ce01de003e7c2dc35ca9101dad01450a19#5415b3ce01de003e7c2dc35ca9101dad01450a19"
+dependencies = [
+ "forge-app",
+ "log",
+ "serde_json",
+]
 
 [[package]]
 name = "futures"
@@ -1314,6 +1324,14 @@ dependencies = [
 [[package]]
 name = "nesemu-palettes"
 version = "0.1.0"
+
+[[package]]
+name = "nesemu-wasm"
+version = "0.1.0"
+dependencies = [
+ "forge-wasm",
+ "nesemu",
+]
 
 [[package]]
 name = "nix"

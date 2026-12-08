@@ -25,4 +25,4 @@ palettes = ["dep:nesemu-palettes", "dep:log"]
 nesemu-core = { path = "../../crates/nesemu-core" }
 nesemu-palettes = { path = "../../extras/palettes", optional = true }
 log = { version = "0.4", optional = true }
-forge-app = { git = "https://github.com/emuforge/forge", rev = "3cc0b65727ac2e687c65242178a5e1cbdac69721" }
+forge-app = { git = "https://github.com/emuforge/forge", rev = "5415b3ce01de003e7c2dc35ca9101dad01450a19" }
