@@ -15,9 +15,10 @@ target/release/nesemu game.zip       # or game.nes / game.fds / game.qd; --help 
 
 - **Documentation:** <https://emuforge.org/emulators/nesemu/docs/>
 - **Builds:** each commit to `main` is a pre-release on the
-  [releases page](https://github.com/emuforge/nesemu/releases), for Linux x86-64.
-  A download is not executable yet: `chmod +x nesemu-*.AppImage`. On a Mac, forge's
-  `release/build-macos.sh` makes `nesemu.app` (docs/development.md).
+  [releases page](https://github.com/emuforge/nesemu/releases), for Linux x86-64,
+  macOS (universal: Apple silicon and Intel), Android (arm64) and WebAssembly.
+  On Linux, a download is not executable yet: `chmod +x nesemu-*.AppImage`.
+  Running with no arguments opens a file picker to choose a game.
 - **What games do on it:** <https://emuforge.org/emulators/nesemu/compatibility/>
 - **To help,** with an agent or without, start from the
   [harness](https://github.com/emuforge/harness).

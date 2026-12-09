@@ -44,7 +44,7 @@ for this: an agent looked at their pictures.
 | A list of wrong headers | [a few games](hw/files.md#when-the-header-is-wrong) |
 | Mapper 185 without a submapper | files in the old format |
 | UNIF and headerless cartridge files | all of them |
-| Rewind, and published builds for anything but Linux on x86-64 and Android (a Mac builds the macOS app by hand) | |
+| Rewind, and published builds for Windows, ARM Linux or musl | |
 
 **Some differences from the base are not explained,** and some things that the
 hardware does are not known. Both are with

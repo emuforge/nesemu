@@ -2,20 +2,23 @@
 
 ## Starting a game
 
-Builds for Linux (x86-64) are on the
-[releases page](https://github.com/emuforge/nesemu/releases), one for each commit.
-A download has to be made executable first:
+Builds for Linux (x86-64), macOS (universal, macOS 12 or later), Android (arm64) and WebAssembly
+are on the [releases page](https://github.com/emuforge/nesemu/releases), one for each commit.
+On Linux, a download has to be made executable first:
 
 ```
 chmod +x nesemu-*.AppImage
 ./nesemu-*.AppImage game.zip
 ```
 
-**On a Mac** (macOS 12 or later), `nesemu.app` is built with forge's `release/build-macos.sh`
-([development](development.md#a-release-build)). Opened from the Finder or the Dock, it asks
-which game to play. It is not notarized, so the first time macOS asks you to allow it, in System
-Settings, Privacy & Security. While it is in front, a gamepad's home button opens nesemu's menu,
-and not the system's.
+Starting the app with no arguments (or opening it from a desktop menu, the Finder or the Dock)
+opens the system's file picker to choose a game.
+
+**On a Mac** (macOS 12 or later), unzip the universal release (`nesemu-*-universal-macos.zip`) to
+get `nesemu.app`, or build it yourself with forge's `release/build-macos.sh`
+([development](development.md#a-release-build)). It is signed ad hoc and not notarized, so the
+first time macOS asks you to allow it, in System Settings, Privacy & Security. While it is in
+front, a gamepad's home button opens nesemu's menu, and not the system's.
 
 A game is a `.nes`, `.fds` or `.qd` file, or a `.zip` file with one in it. It is only read. For
 cartridges, the [header](hw/files.md) says which board it has, which console it is for, and what is

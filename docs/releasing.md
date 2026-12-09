@@ -5,13 +5,13 @@
 A push to `main` runs forge's shared checks (`ci.yml`). When they pass, it publishes
 a pre-release for that commit, with these files:
 
-- an AppImage, which is the app in one file;
-- a `.tar.gz` file, with the same app and the licenses;
-- their checksums.
+- a Linux x86-64 AppImage and `.tar.gz` (glibc 2.28 or newer), plus its libretro core and lab;
+- a universal macOS `.zip` (`nesemu.app`, Apple silicon and Intel, macOS 12 or later, signed ad hoc and not notarized);
+- an Android arm64 `.apk` and libretro core;
+- a WebAssembly core (`.zip`);
+- their checksums (`SHA256SUMS`).
 
-**They are for Linux on x86-64,** with glibc 2.28 or newer. There is no build for
-Windows, ARM Linux or musl yet, and none for macOS in pre-releases: a Mac builds that by hand
-(below). `nesemu --version` says which commit a build is
+There is no build for Windows, ARM Linux or musl yet. `nesemu --version` says which commit a build is
 from. A pre-release is never the latest release. Stable releases are not made yet.
 
 After CI, forge's report of the build is added to its release, and sent to the
