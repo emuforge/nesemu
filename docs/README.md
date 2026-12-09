@@ -18,6 +18,7 @@ each game did.
 - [Performance](performance.md): how it uses little of the CPU, and stays exact
 - [Adding a board](adding-a-board.md): from its documentation to its games
 - [Cartridges by mapper](hw/mappers.md): every board that is here, and what it lacks
+- [Famicom Disk System](hw/fds.md) and [Clean-room FDS BIOS](hw/fds-bios.md): disk hardware, wavetable sound, and how our clean-room 6502 BIOS was built and verified
 
 You need your own games. None are here, and no BIOS or other file of the
 console's maker is needed.
