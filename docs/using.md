@@ -11,9 +11,10 @@ chmod +x nesemu-*.AppImage
 ./nesemu-*.AppImage game.zip
 ```
 
-A game is a `.nes` file, or a `.zip` file with one in it. It is only read. Its
-[header](hw/files.md) says which board it has, which console it is for, and what is
-plugged in. **When a header is wrong, the game can look wrong or not start.**
+A game is a `.nes`, `.fds` or `.qd` file, or a `.zip` file with one in it. It is only read. For
+cartridges, the [header](hw/files.md) says which board it has, which console it is for, and what is
+plugged in. **When a header is wrong, the game can look wrong or not start.** FDS disk games boot
+directly with our [clean-room FDS BIOS](hw/fds-bios.md).
 
 ## Keys
 
@@ -50,6 +51,7 @@ The menu has all of them, and keeps them in `settings.txt`.
 | Plugged in | what the header says (Auto), two or four controllers (with the NES's or the Famicom's adapter), a light gun, a Power Pad or a paddle |
 | Square dots | with the aspect "Square", how wide a dot is for its height: 1:1, or 8:7 as on an NTSC television |
 | Palette | nesemu's own colours, one of the base's palettes, or a `.pal` file of yours ([below](#palettes)) |
+| Disk side | for FDS games: Disk 1 Side A/B, Disk 2 Side A/B, or Ejected |
 
 The aspect "8:7" of older builds is now "Square" with 8:7 dots, and has to be chosen
 again. Other settings, controls, saves and states are used as they were.

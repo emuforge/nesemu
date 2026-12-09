@@ -2,13 +2,15 @@
   <img src="assets/logo/nesemu-text.svg" alt="nesemu" width="420">
 </p>
 
-A Nintendo Entertainment System emulator core in Rust, part of [emuforge](https://emuforge.org).
+A Nintendo Entertainment System, Famicom and Famicom Disk System emulator core in Rust, part of
+[emuforge](https://emuforge.org).
 
-It is early: `docs/status.md` says what works.
+`docs/status.md` says what works. Disk games run with our built-in clean-room 6502 FDS BIOS; no
+external BIOS file is needed.
 
 ```
 cargo build --release
-target/release/nesemu game.zip       # or game.nes; --help has the keys
+target/release/nesemu game.zip       # or game.nes / game.fds / game.qd; --help has the keys
 ```
 
 - **Documentation:** <https://emuforge.org/emulators/nesemu/docs/>

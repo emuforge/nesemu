@@ -14,6 +14,7 @@ use forge_app::standalone::{
 };
 use nesemu_core::board::Cartridge;
 use nesemu_core::console::{self, Nes};
+use nesemu_core::fds;
 use nesemu_core::input::{Controllers, Input};
 use nesemu_core::palette;
 use nesemu_core::ppu::{HEIGHT, WIDTH};
@@ -73,15 +74,16 @@ const MAT: [&str; 12] = [
 const REGION: usize = 0;
 const CONTROLLERS: usize = 1;
 const DOTS: usize = 2;
+const DISK_SIDE: usize = 3;
 /// Only with the extra `palettes`.
 #[cfg(feature = "palettes")]
-const PALETTE: usize = 3;
+const PALETTE: usize = 4;
 
 /// The settings, and the palette's after them with the extra `palettes`.
 #[cfg(feature = "palettes")]
-static SETTINGS: [Setting; 4] = [OWN[0], OWN[1], OWN[2], PALETTE_SETTING];
+static SETTINGS: [Setting; 5] = [OWN[0], OWN[1], OWN[2], OWN[3], PALETTE_SETTING];
 #[cfg(not(feature = "palettes"))]
-static SETTINGS: [Setting; 3] = OWN;
+static SETTINGS: [Setting; 4] = OWN;
 
 /// nesemu's own colours, the base's palettes by name, or the player's `.pal` files in `palettes/`
 /// of the data folder (the extra `palettes`).
@@ -96,7 +98,7 @@ const PALETTE_SETTING: Setting = Setting {
     excludes: "",
 };
 
-const OWN: [Setting; 3] = [
+const OWN: [Setting; 4] = [
     Setting {
         name: "region",
         label: "Region",
@@ -136,6 +138,21 @@ const OWN: [Setting; 3] = [
         on_controls: false,
         excludes: "",
     },
+    Setting {
+        name: "disk_side",
+        label: "Disk side",
+        values: Values::Choice(&[
+            "Disk 1 Side A",
+            "Disk 1 Side B",
+            "Disk 2 Side A",
+            "Disk 2 Side B",
+            "Ejected",
+        ]),
+        default: 0,
+        at_reset: false,
+        on_controls: false,
+        excludes: "",
+    },
 ];
 
 /// What forge-app runs.
@@ -143,7 +160,7 @@ pub static EMULATOR: Emulator = Emulator {
     name: "nesemu",
     version: env!("CARGO_PKG_VERSION"),
     commit: option_env!("EMUFORGE_BUILD_COMMIT"),
-    files: &["nes"],
+    files: &["nes", "fds", "qd"],
     buttons: &BUTTONS,
     own_screen: false,
     settings: &SETTINGS,
@@ -220,14 +237,26 @@ struct Game {
 impl Game {
     fn load(game: &[u8], start: &Start) -> Result<Self, String> {
         let settings = start.settings();
-        let cartridge = Cartridge::read(game).map_err(|e| e.to_string())?;
+        let is_fds = fds::disk::is_fds(game);
+        let cartridge =
+            (!is_fds).then(|| Cartridge::read(game)).transpose().map_err(|e| e.to_string())?;
         let nes = console::load_in(game, 0, region(settings[REGION]));
         let nes = nes.map_err(|e| e.to_string())?;
+        let (data, board) = match cartridge {
+            Some(c) => (
+                game.get(16..).unwrap_or_default().to_vec(),
+                format!("{}, mapper {}", c.board(), c.mapper),
+            ),
+            None => (
+                fds::disk::body(game).to_vec(),
+                format!("Famicom Disk System ({} sides)", nes.fds_side_count()),
+            ),
+        };
         let mut game = Self {
             made_for: nes.controllers(),
             nes,
-            data: game.get(16..).unwrap_or_default().to_vec(),
-            board: format!("{}, mapper {}", cartridge.board(), cartridge.mapper),
+            data,
+            board,
             wide_dots: false,
             input: Input::default(),
             colors: Box::new([[0; 4]; 512]),
@@ -338,6 +367,13 @@ impl Console for Game {
         match setting {
             CONTROLLERS => self.nes.plug_in(controllers(value, self.made_for)),
             DOTS => self.wide_dots = value == 1,
+            DISK_SIDE => {
+                let side = match value {
+                    0..=3 => Some(value as usize),
+                    _ => None,
+                };
+                self.nes.set_fds_side(side);
+            }
             #[cfg(feature = "palettes")]
             PALETTE => self.choose_palette(value),
             _ => {}

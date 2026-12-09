@@ -140,6 +140,22 @@ a board that counts lines is not in the same state. It is for developers: it is 
 many times slower, and **in no build that is published or measured.** One of the core's
 tests always compares both ways of drawing.
 
+### The `firmware` switch (FDS BIOS boundary watching)
+
+```
+cargo build --release -p nesemu-dev --features firmware
+target/release/nesemu-dev handoff GAME.fds --firmware BIOS.bin --frames 900
+target/release/nesemu-dev compare GAME.fds --firmware BIOS.bin --frames 1000 --auto-flip
+../forge/tools/firmware.py run target/release/nesemu-dev cases.json /tmp/fds-run --firmware BIOS.bin -- --frames 1000 --auto-flip
+../forge/tools/firmware.py rank /tmp/fds-run
+```
+
+For developers who have dumped their own Famicom Disk System BIOS (`guides/firmware.md` in the
+harness). With `--features firmware`, `nesemu-dev` can run a game on that dump and watch calls
+into `$E000–$FFFF` at the boundary against our [clean-room FDS BIOS](hw/fds-bios.md). The switch
+is off by default, exists only in `nesemu-dev` and core hooks, and is never enabled in the app,
+lab, libretro, wasm or published builds. Keep comparison reports outside the repository.
+
 ## Savestates
 
 ```

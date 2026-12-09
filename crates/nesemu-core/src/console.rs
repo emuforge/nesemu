@@ -34,6 +34,7 @@ use crate::{
         Axrom, Banked, Bnrom, Cnrom, Cprom, Dxrom, Gxrom, Mapper, Mmc1, Mmc2, Mmc3, NromWork, Uxrom,
     },
     cpu::{Bus, Clock, Cpu, NEVER, Wires},
+    fds::{self, Fds},
     input::{Controllers, Input, Pad, Ports},
     ppu::{self, HEIGHT, LINE, Ppu, WIDTH, ctrl, mask, status},
     region::Region,
@@ -99,6 +100,10 @@ impl<B: Board> Bus for Machine<B> {
                     && let Some(dots) = self.board.before_read(address)
                 {
                     self.update(wires, dots * B::DOT);
+                }
+                #[cfg(feature = "firmware")]
+                if address >= 0xe000 && address != wires.pc {
+                    self.board.note_data_read(address);
                 }
                 self.board.program(address)
             }
@@ -1027,6 +1032,87 @@ impl<B: Board> Console<B> {
     pub fn ram(&self) -> &[u8; 0x800] {
         &self.cpu.wires.ram
     }
+
+    /// Mutable access to the console's 2 KiB of RAM (used by `forge-firmware`).
+    #[cfg(feature = "firmware")]
+    pub fn ram_mut(&mut self) -> &mut [u8; 0x800] {
+        &mut self.cpu.wires.ram
+    }
+
+    /// Begins a frame for instruction-by-instruction stepping (`forge-firmware`), returning the
+    /// total master clock at which this frame ends.
+    #[cfg(feature = "firmware")]
+    pub fn begin_step_frame(&mut self, input: impl Into<Input>) -> u64 {
+        let input = input.into();
+        let m = &mut self.machine;
+        m.pads.iter_mut().chain(&mut m.ports.pads).zip(input.pads).for_each(|(p, b)| p.hold(b));
+        m.ports.input = input;
+        m.ppu.headless = m.headless && m.ports.kind != Controllers::LightGun;
+        self.machine.apu.sound.begin_frame();
+        self.machine.ppu.begin_frame(&mut self.cpu.wires);
+        self.cpu.service(&mut self.machine);
+        self.cpu.wires.past + u64::from(self.cpu.wires.frame)
+    }
+
+    /// Updates controller input during an active stepped frame (`forge-firmware`).
+    #[cfg(feature = "firmware")]
+    pub fn set_step_input(&mut self, input: impl Into<Input>) {
+        let input = input.into();
+        let m = &mut self.machine;
+        m.pads.iter_mut().chain(&mut m.ports.pads).zip(input.pads).for_each(|(p, b)| p.hold(b));
+        m.ports.input = input;
+    }
+
+    /// Runs one instruction or takes a due interrupt (`forge-firmware`).
+    #[cfg(feature = "firmware")]
+    pub fn step_watched(&mut self) -> bool {
+        self.cpu.step_watched(&mut self.machine)
+    }
+
+    /// Finishes a stepped frame (`forge-firmware`).
+    #[cfg(feature = "firmware")]
+    pub fn end_step_frame(&mut self) {
+        self.machine.end_frame(&mut self.cpu.wires);
+        self.cpu.end_frame();
+    }
+
+    /// Master clocks elapsed since power-on.
+    #[cfg(feature = "firmware")]
+    pub fn total_clocks(&self) -> u64 {
+        self.cpu.wires.total()
+    }
+
+    /// Master clocks per frame.
+    #[cfg(feature = "firmware")]
+    pub fn frame_clocks(&self) -> u64 {
+        u64::from(B::REGION.frame())
+    }
+}
+
+#[cfg(feature = "firmware")]
+impl Console<Fds> {
+    /// Boots an FDS disk image using a developer's own 8 KiB FDS BIOS dump (`guides/firmware.md`).
+    ///
+    /// # Errors
+    /// Returns [`LoadError`] if `file` is not a valid `.fds` or `.qd` image.
+    pub fn load_fds_with_firmware(
+        file: &[u8],
+        firmware: &[u8; 0x2000],
+        ram_fill: u8,
+    ) -> Result<Self, LoadError> {
+        let mut board = Fds::new(file, Region::Ntsc)?;
+        board.set_firmware(firmware);
+        Ok(Self::new(board, ram_fill))
+    }
+
+    /// Boots an FDS disk image using our built-in clean-room FDS BIOS.
+    ///
+    /// # Errors
+    /// Returns [`LoadError`] if `file` is not a valid `.fds` or `.qd` image.
+    pub fn load_fds_builtin(file: &[u8], ram_fill: u8) -> Result<Self, LoadError> {
+        let board = Fds::new(file, Region::Ntsc)?;
+        Ok(Self::new(board, ram_fill))
+    }
 }
 
 /// A Dendy with this board. Boards with the same needs share its code.
@@ -1112,6 +1198,16 @@ pub trait Nes: Send {
     fn load_own(&mut self, state: &mut Vec<u8>) -> Result<(), String>;
     /// Makes no picture and no sound. All that a program can see stays the same.
     fn set_headless(&mut self, on: bool);
+    /// Number of FDS disk sides (0 for cartridge games).
+    fn fds_side_count(&self) -> usize;
+    /// Active FDS disk side (`None` if ejected or not an FDS game).
+    fn fds_side(&self) -> Option<usize>;
+    /// Switches the active FDS disk side (`None` = eject).
+    fn set_fds_side(&mut self, side: Option<usize>);
+    /// Enables or disables FDS fast loading.
+    fn set_fds_fast_loading(&mut self, on: bool);
+    /// Enables or disables automatic FDS side flipping in unattended runs.
+    fn set_fds_auto_flip(&mut self, on: bool);
 }
 
 impl<B: Board> Nes for Console<B> {
@@ -1154,13 +1250,7 @@ impl<B: Board> Nes for Console<B> {
         self.machine.board.battery()
     }
     fn load_battery(&mut self, kept: &[u8]) -> bool {
-        match self.machine.board.battery_mut() {
-            Some(memory) if memory.len() == kept.len() => {
-                memory.copy_from_slice(kept);
-                true
-            }
-            _ => false,
-        }
+        self.machine.board.load_battery(kept)
     }
     fn save(&mut self) -> Vec<u8> {
         let mut io = StateIo::save();
@@ -1198,6 +1288,21 @@ impl<B: Board> Nes for Console<B> {
         self.machine.headless = on;
         self.machine.apu.sound.muted = on;
     }
+    fn fds_side_count(&self) -> usize {
+        self.machine.board.fds_side_count()
+    }
+    fn fds_side(&self) -> Option<usize> {
+        self.machine.board.fds_side()
+    }
+    fn set_fds_side(&mut self, side: Option<usize>) {
+        self.machine.board.set_fds_side(side);
+    }
+    fn set_fds_fast_loading(&mut self, on: bool) {
+        self.machine.board.set_fds_fast_loading(on);
+    }
+    fn set_fds_auto_flip(&mut self, on: bool) {
+        self.machine.board.set_fds_auto_flip(on);
+    }
 }
 
 /// Turns the console on with a game. `ram_fill` is what its memory has at first.
@@ -1231,6 +1336,11 @@ pub fn load_in(
         } else {
             on(Banked::new(c, Shared::<false>::new(mapper))?, made)
         })
+    }
+    if fds::disk::is_fds(file) {
+        let region = region.unwrap_or(Region::Ntsc);
+        let board = Fds::new(file, region)?;
+        return Ok(on(board, (region, ram_fill)));
     }
     let mut c = Cartridge::read(file)?;
     c.region = region.unwrap_or(c.region);
@@ -1291,7 +1401,7 @@ pub fn load_in(
         (76, _) => rare(&c, Dxrom::N3446, made)?,
         (80, _) => rare(&c, X1005::NEW, made)?,
         (82, _) => rare(&c, X1017::M82, made)?,
-        (85, _) => rare(&c, Vrc7::NEW, made)?,
+        (85, _) => rare(&c, Vrc7::new(c.region), made)?,
         (95, _) => rare(&c, Dxrom::N3425, made)?,
         (96, _) => {
             // The old format cannot say that there are 32 KiB.
@@ -1837,6 +1947,9 @@ mod tests {
         read_a_state_from_before_its_sound(&game(69), |c| {
             Banked::new(c, Fme7::new(c.region)).unwrap()
         });
+        read_a_state_from_before_its_sound(&game(85), |c| {
+            Banked::new(c, Vrc7::new(c.region)).unwrap()
+        });
     }
 
     #[test]
@@ -1981,7 +2094,7 @@ mod tests {
         (24, 16721180934791092920),
         (26, 16721180934791092920),
         (82, 3774493592713014127),
-        (85, 7496845050854005789),
+        (85, 16592505036181684233),
         (96, 17745428290777341028),
         (153, 12990364368837097211),
         (155, 8488235150602102843),

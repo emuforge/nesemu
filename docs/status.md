@@ -8,15 +8,17 @@ next.
 - **The console:** NTSC, PAL and Dendy, with all instructions, a picture that is as
   drawn dot by dot ([and fast](performance.md)), and all five channels of sound. All 147 tests of AccuracyCoin (commit
   `fa5e1346`) pass, as on the base. They are for NTSC and mapper 0.
-- **Games:** [136 mappers](hw/mappers.md). They are all that the lab's list needs, but for five
-  unlicensed releases. Games for other boards do not start. Some of their boards lack sound or a device, as below.
+- **Games:** [136 mappers](hw/mappers.md) and the [Famicom Disk System](hw/fds.md) with our
+  [clean-room 6502 FDS BIOS](hw/fds-bios.md). Cartridge mappers are all that the lab's list needs,
+  but for five unlicensed releases. Games for other boards do not start. Some of their boards lack
+  speech or a device, as below.
 - **Controllers:** two, [four with the NES's or the Famicom's
   adapter](hw/input.md#four-players), a light gun, a Power Pad, a paddle and the Famicom keyboard: what the
   header says, or what the menu says.
-- **The app:** it opens a `.nes` file, or a `.zip` with one. It has a menu,
-  settings, buttons that can be changed, fullscreen, screenshots, fast forward and
-  ten savestate slots with pictures. Most of that is forge's, and works as in xbemu. The menu can choose NTSC,
-  PAL or Dendy.
+- **The app:** it opens a `.nes`, `.fds` or `.qd` file, or a `.zip` with one. It has a menu,
+  settings (including disk side switching for FDS games), buttons that can be changed, fullscreen,
+  screenshots, fast forward and ten savestate slots with pictures. Most of that is forge's, and
+  works as in xbemu. The menu can choose NTSC, PAL or Dendy.
   It was run on Linux with Wayland and with X11. Gamepads were not tried in the menu.
 - **Savestates** are checked on games, and
   [older ones are still read](savestates.md). A state has the game's save in it too.
@@ -34,12 +36,12 @@ for this: an agent looked at their pictures.
 
 | What | Which games it is for |
 |---|---|
-| Sound of VRC7, and Jaleco's speech | [a few, and their other sound is there](hw/apu.md#cartridges-with-sound) |
+| Jaleco's speech | [a few, and their other sound is there](hw/apu.md#cartridges-with-sound) |
 | Famicom devices, such as paddles, mats, the keyboard's data recorder and the tablet | [those made for them](hw/input.md#what-is-not-emulated) |
 | A barcode reader (Datach), and a microphone (Karaoke Studio) | their games start |
 | A list of wrong headers | [a few games](hw/files.md#when-the-header-is-wrong) |
 | Mapper 185 without a submapper | files in the old format |
-| Disk games and other file formats, and files without a header | all of them |
+| UNIF and headerless cartridge files | all of them |
 | Rewind, and builds for anything but Linux on x86-64 | |
 
 **Some differences from the base are not explained,** and some things that the

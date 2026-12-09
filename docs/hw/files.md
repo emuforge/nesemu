@@ -1,9 +1,10 @@
 # Game files and headers
 
-A game is a `.nes` file: a header of 16 bytes, 512 bytes of a trainer if there is
-one, the program, and then the patterns. A trainer is skipped and not used. The app
-and the lab also open a `.zip` with one game in it. Files without a header, and
-UNIF and disk files, cannot be opened.
+A cartridge game is a `.nes` file: a header of 16 bytes, 512 bytes of a trainer if there is
+one, the program, and then the patterns. A trainer is skipped and not used. Famicom Disk
+System games are `.fds` (with or without a 16-byte `FDS\x1a` header) or `.qd` disk images
+([Famicom Disk System](fds.md)). The app and the lab also open a `.zip` with one game in it.
+Headerless cartridge files and UNIF files cannot be opened.
 
 ## What is read from the header
 

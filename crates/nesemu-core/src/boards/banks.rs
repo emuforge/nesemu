@@ -10,7 +10,10 @@ use super::counters::names;
 use super::konami::VrcIrq;
 use super::{HORIZONTAL, Lines, Mapper, Memory, VERTICAL};
 use crate::cpu::{Clock, IrqSource, Wires};
+use crate::region::Region;
+use crate::sound::{Played, Player};
 use forge_state::{StateIo, Stateful};
+use forge_ym2413::{Opll, mute};
 
 /// G-101, mapper 32. Submapper 1 has one name table for the whole screen.
 #[derive(Clone, Copy, Debug)]
@@ -522,15 +525,136 @@ impl Mapper for X1017 {
 
 forge_state::state_fields!(X1017 { patterns, control, keys });
 
-/// VRC7, mapper 85, without its sound. Address line 3 or 4 chooses the second of two registers.
-#[derive(Clone, Copy, Debug)]
+/// Channels 6–8 and all five rhythm sounds do not exist on the VRC7 and stay muted.
+const VRC7_MUTE_MASK: u16 = (1 << 6)
+    | (1 << 7)
+    | (1 << 8)
+    | mute::BASS_DRUM
+    | mute::HIGH_HAT
+    | mute::SNARE_DRUM
+    | mute::TOM_TOM
+    | mute::TOP_CYMBAL;
+
+/// Exact rational OPLL input clocks per 48 kHz sample:
+/// `(236_250_000 / 11 / 6) / 48_000 = 13_125 / 176` (~74.5739 clocks per sample).
+const VRC7_CLOCK_NUM: u32 = 13_125;
+const VRC7_CLOCK_DEN: u32 = 176;
+
+/// VRC7 6-channel FM expansion sound, backed by `forge-ym2413` with clean-room YM2413 patches
+/// (`forge-opll-patches::YM2413`; no Konami instrument ROM dump is used).
+#[derive(Clone, Debug)]
+struct Vrc7Sound {
+    opll: Opll,
+    player: Player,
+    opll_at: u64,
+    opll_rem: u32,
+    last_sample: i32,
+    silenced: bool,
+    address: u8,
+}
+
+impl Vrc7Sound {
+    fn new(region: Region) -> Self {
+        let mut opll = Opll::new(&forge_opll_patches::YM2413);
+        opll.set_muted(VRC7_MUTE_MASK);
+        Self {
+            opll,
+            player: Player::new(region),
+            opll_at: 0,
+            opll_rem: 0,
+            last_sample: 0,
+            silenced: false,
+            address: 0,
+        }
+    }
+
+    fn restart(&mut self, played: Played) {
+        let region = self.player.region();
+        *self = Self::new(region);
+        self.player.restart(played);
+    }
+
+    fn run_to(&mut self, at: Clock) {
+        for _ in 0..self.player.due(at) {
+            let num = self.opll_rem + VRC7_CLOCK_NUM;
+            self.opll_at += u64::from(num / VRC7_CLOCK_DEN);
+            self.opll_rem = num % VRC7_CLOCK_DEN;
+            self.opll.run_to(self.opll_at);
+            let samples = self.opll.samples();
+            if !samples.is_empty() {
+                let sum: i64 = samples.iter().map(|&s| i64::from(s)).sum();
+                self.last_sample = (sum / samples.len() as i64) as i32;
+                self.opll.clear();
+            }
+            let level = if self.silenced { 0 } else { i64::from(self.last_sample) * 2 };
+            self.player.push(level);
+        }
+    }
+
+    fn write_address(&mut self, at: Clock, data: u8) {
+        self.run_to(at);
+        if self.silenced {
+            return;
+        }
+        self.address = data;
+        self.opll.write_address(data, self.opll_at);
+    }
+
+    fn write_data(&mut self, at: Clock, data: u8) {
+        self.run_to(at);
+        if self.silenced {
+            return;
+        }
+        // VRC7 has 6 melodic channels (0..=5) and no rhythm mode ($0E).
+        let addr = self.address;
+        if addr == 0x0e || ((0x10..=0x3f).contains(&addr) && (addr & 0x0f) >= 6) {
+            return;
+        }
+        self.opll.write_data(data, self.opll_at);
+    }
+
+    fn set_silenced(&mut self, at: Clock, silenced: bool) {
+        self.run_to(at);
+        self.silenced = silenced;
+        if silenced {
+            self.address = 0;
+            self.last_sample = 0;
+            self.opll.clear_registers(self.opll_at);
+            self.opll.clear();
+        }
+    }
+}
+
+impl Stateful for Vrc7Sound {
+    fn state(&mut self, io: &mut StateIo) {
+        io.io(&mut self.opll);
+        io.io(&mut self.player);
+        io.io(&mut self.opll_at);
+        io.io(&mut self.opll_rem);
+        io.io(&mut self.last_sample);
+        io.io(&mut self.silenced);
+        io.io(&mut self.address);
+        self.opll.set_muted(VRC7_MUTE_MASK);
+        if self.opll_rem >= VRC7_CLOCK_DEN || !self.player.is_right() {
+            io.fail("the VRC7 sound cannot be like this");
+        }
+    }
+}
+
+/// VRC7, mapper 85, with 6-channel FM expansion sound via `forge-ym2413`. Address line 3 or 4
+/// chooses the second of two registers; `$9010` / `$9030` drive the FM registers and `$E000` bit 6
+/// silences and resets the FM unit.
+#[derive(Clone, Debug)]
 pub struct Vrc7 {
     irq: VrcIrq,
+    sound: Vrc7Sound,
 }
 
 impl Vrc7 {
-    /// The chip when it is turned on.
-    pub const NEW: Self = Self { irq: VrcIrq::NEW };
+    /// The chip when it is turned on, in this kind of console.
+    pub fn new(region: Region) -> Self {
+        Self { irq: VrcIrq::NEW, sound: Vrc7Sound::new(region) }
+    }
 }
 
 impl Mapper for Vrc7 {
@@ -548,6 +672,11 @@ impl Mapper for Vrc7 {
         }
     }
     fn write(&mut self, memory: &mut Memory, wires: &mut Wires, address: u16, data: u8) {
+        // VRC7 audio data register sits at $9030 (A5=1, A4=1, A3=0).
+        if address & 0xf038 == 0x9030 {
+            self.sound.write_data(wires.now, data);
+            return;
+        }
         let second = match address & 0x38 {
             0 => false,
             8 | 0x10 => true,
@@ -557,10 +686,14 @@ impl Mapper for Vrc7 {
         match (address >> 12, second) {
             (8, _) => memory.map_program(second.into(), 1, bank),
             (9, false) => memory.map_program(2, 1, bank),
+            (9, true) if address & 0x38 == 0x10 => self.sound.write_address(wires.now, data),
             (page @ 0xa..=0xd, _) => {
                 memory.map_patterns(usize::from(page - 0xa) * 2 + usize::from(second), 1, bank);
             }
-            (0xe, false) => memory.name_banks = names(data, [VERTICAL, HORIZONTAL]),
+            (0xe, false) => {
+                memory.name_banks = names(data, [VERTICAL, HORIZONTAL]);
+                self.sound.set_silenced(wires.now, data & 0x40 != 0);
+            }
             (0xe, true) => self.irq.set_latch(wires, |_| data),
             (0xf, false) => self.irq.set_control(wires, data),
             (0xf, true) => self.irq.acknowledge(wires),
@@ -573,8 +706,26 @@ impl Mapper for Vrc7 {
     fn count_cycles(&mut self, wires: &mut Wires) {
         self.irq.run(wires);
     }
+    fn add_sound(&mut self, now: Clock, samples: &mut [i16]) {
+        self.sound.run_to(now);
+        self.sound.player.add_to(samples);
+    }
     fn end_frame(&mut self, frame: Clock) {
         self.irq.end_frame(frame);
+        self.sound.player.end_frame(frame);
+    }
+    fn reset(&mut self, _: &mut Memory) {
+        self.sound.restart(Played::default());
+    }
+    fn state_version(&self) -> u32 {
+        2
+    }
+    fn added_state(&mut self, io: &mut StateIo, version: u32, played: Played) {
+        if version >= 2 {
+            io.io(&mut self.sound);
+        } else {
+            self.sound.restart(played);
+        }
     }
     fn state(&mut self, io: &mut StateIo) {
         io.io(&mut self.irq);
@@ -791,12 +942,38 @@ mod tests {
     #[test]
     fn vrc7_has_its_second_registers_behind_either_of_two_address_lines() {
         for line in [8, 0x10] {
-            let mut board = Banked::new(&cartridge(16, 16), Vrc7::NEW).unwrap();
+            let mut board = Banked::new(&cartridge(16, 16), Vrc7::new(Region::Ntsc)).unwrap();
             assert_eq!(programs(&mut board), [0, 0, 0, 15]);
             write(&mut board, &[(0x8000, 1), (0x8000 | line, 2), (0x9000, 3), (0xd000 | line, 9)]);
             write(&mut board, &[(0x9030, 7), (0x9010, 7), (0xe000, 3)]);
             assert_eq!((programs(&mut board), board.pattern(0x1c00)), ([1, 2, 3, 15], 9));
             assert_eq!(board.memory.name_banks, [1; 4]);
         }
+    }
+
+    #[test]
+    fn vrc7_plays_fm_audio_on_six_channels_and_silences_on_e000_bit_6() {
+        let mut board = Banked::new(&cartridge(16, 16), Vrc7::new(Region::Ntsc)).unwrap();
+        let mut w = wires();
+        // Select instrument 1 (violin), volume 0 (loudest), F-num + key-on on channel 0.
+        for &(reg, val) in &[(0x30u8, 0x10u8), (0x10, 0xac), (0x20, 0x18)] {
+            board.write(&mut w, 0x9010, reg);
+            board.write(&mut w, 0x9030, val);
+        }
+        let mut samples = vec![0i16; 798];
+        board.add_sound(357_368, &mut samples);
+        assert!(samples.iter().any(|&s| s != 0), "VRC7 channel 0 should produce FM audio");
+
+        // Writing $E000 with bit 6 set silences and resets the FM unit; the DC blocker decays
+        // smoothly with no further oscillation.
+        board.end_frame(357_368);
+        w.now = 0;
+        board.write(&mut w, 0xe000, 0x40);
+        let mut silenced = vec![0i16; 799];
+        board.add_sound(357_368, &mut silenced);
+        assert!(
+            silenced[2..].windows(2).all(|w| w[0].abs_diff(w[1]) <= 1),
+            "VRC7 should stay silent after $E000 bit 6"
+        );
     }
 }

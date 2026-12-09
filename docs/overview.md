@@ -1,10 +1,12 @@
-# NES and Famicom games, with little work for each frame
+# NES, Famicom and Famicom Disk System games, with little work for each frame
 
-nesemu plays games for the Nintendo Entertainment System and the Famicom, from America, Japan and
-Europe, and for the Dendy. It opens a `.nes` file, or a `.zip` with one in it.
+nesemu plays games for the Nintendo Entertainment System, the Famicom and the Famicom Disk System,
+from America, Japan and Europe, and for the Dendy. It opens `.nes`, `.fds` and `.qd` files, or a
+`.zip` with one in it. No BIOS file is needed: disk games boot with our
+[clean-room 6502 FDS BIOS](hw/fds-bios.md).
 
-It is early. Most cartridge games run, and disk games do not yet. [Using nesemu](using.md)
-has the keys and the settings, and [Status](status.md) says what works and what does not.
+Most cartridge and disk games run. [Using nesemu](using.md) has the keys and the settings, and
+[Status](status.md) says what works and what does not.
 
 ## Where it comes from
 
@@ -28,8 +30,11 @@ kind of cartridge.
 - **Only safe Rust.** The core has no `unsafe` code, makes no machine code, and needs no special
   kind of processor.
 - **More boards, and fixes to them.** There are [136 mappers](hw/mappers.md), with those of many unlicensed
-  games. Where documentation or games show that the hardware does something else than the base, nesemu
-  follows the hardware. [Each difference](hw/differences.md) is listed with its reason.
+  games, VRC7 FM sound via `forge-ym2413` with clean-room YM2413 patches, and the
+  [Famicom Disk System](hw/fds.md) with wavetable sound, disk saves and our own
+  [clean-room 6502 FDS BIOS](hw/fds-bios.md). Where documentation or games show that the hardware
+  does something else than the base, nesemu follows the hardware.
+  [Each difference](hw/differences.md) is listed with its reason.
 - **Four players without a setting,** for games made for them, with the NES's or the Famicom's adapter. There
   are also a light gun, a Power Pad, a paddle and the Famicom keyboard.
 - **Games that were run to their end.** Tool-assisted movies from the community are played back as tests.

@@ -74,9 +74,27 @@ its problems here, and not to them.
   - that two games in `crates/nesemu-core/src/four_players.rs` are for four players, from
     `NstDatabase.xml`;
   - frames and reads of nothing (`crates/nesemu-core/src/console.rs`), from
-    `source/core/NstMachine.cpp` and `source/core/board/NstBoard.cpp`.
+    `source/core/NstMachine.cpp` and `source/core/board/NstBoard.cpp`;
+  - the Famicom Disk System RAM Adapter registers, drive timing and wavetable expansion sound
+    (`crates/nesemu-core/src/fds/mod.rs`, `disk.rs` and `audio.rs`), from
+    `source/core/NstFds.cpp` and `NstFds.hpp` (excluding any BIOS ROM).
 
 Its license is in `licenses/nestopia-COPYING`.
+
+## Clean-room FDS BIOS
+
+`crates/nesemu-core/src/fds/bios.rs` is written from scratch in Rust source from the public
+[NESdev Wiki *FDS BIOS*](https://www.nesdev.org/wiki/FDS_BIOS) specification and refined by
+boundary watching (`docs/hw/fds-bios.md`). Its 8×8 1BPP font at `$E000–$E13F` is original. No
+bytes or code from Nintendo's FDS BIOS ROM or any disassembly are used.
+
+## VRC7 expansion sound
+
+- **`forge-ym2413`**, emuforge's clean-room YM2413 (OPLL) core in
+  <https://github.com/emuforge/forge>, MPL-2.0.
+- **`forge-opll-patches`**, MPL-2.0 AND MIT, containing Mitsutaka Okazaki's clean-room guessed
+  YM2413 instrument estimates ported from [emu2413](https://github.com/digital-sound-antiques/emu2413)
+  (MIT, `Copyright (c) 2001-2019 Mitsutaka Okazaki`). No VRC7 instrument ROM dump is used.
 
 ## The palettes of the extra
 

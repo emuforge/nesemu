@@ -18,9 +18,9 @@ It has no `unsafe`. What knows nothing of the NES is
 
 ## Which games
 
-`games.tsv` has the releases that it runs, by the SHA-1 of the ROM without its
-header. **A game is known by what is in it, and not by its file's name.** So
-everyone's results are about the same releases, and nothing that the
+`games.tsv` has the releases that it runs, by the SHA-1 of the ROM or disk image without its
+16-byte header (`.nes`, `.fds` or `.qd`). **A game is known by what is in it, and not by its
+file's name.** So everyone's results are about the same releases, and nothing that the
 [rules](https://github.com/emuforge/harness/blob/main/guides/rules.md#games) leave
 out is run or published. It has hashes and names, and no game data. The names are
 as in No-Intro's sets.

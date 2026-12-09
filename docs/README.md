@@ -1,9 +1,9 @@
 # nesemu
 
-A Nintendo Entertainment System and Famicom emulator in Rust, part of
+A Nintendo Entertainment System, Famicom and Famicom Disk System emulator in Rust, part of
 [emuforge](https://emuforge.org). It is a port of Nestopia, which
 [ATTRIBUTION.md](../ATTRIBUTION.md) credits, with changes where the hardware is
-known to do something else.
+known to do something else, and its own [clean-room 6502 FDS BIOS](hw/fds-bios.md).
 
 **To play,** start with [Using nesemu](using.md). [Status](status.md) says what works
 and what does not, and the

@@ -12,6 +12,7 @@ pub mod board;
 pub mod boards;
 pub mod console;
 pub mod cpu;
+pub mod fds;
 pub mod four_players;
 pub mod input;
 pub mod palette;

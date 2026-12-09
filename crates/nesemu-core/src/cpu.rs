@@ -351,6 +351,41 @@ impl Cpu {
         }
     }
 
+    /// Replaces the processor's registers (used by `forge-firmware` when comparing calls).
+    #[cfg(feature = "firmware")]
+    pub fn set_registers(&mut self, regs: Registers) {
+        self.a = regs.a;
+        self.x = regs.x;
+        self.y = regs.y;
+        self.sp = regs.sp;
+        self.set_flags(regs.p);
+        self.wires.pc = regs.pc;
+    }
+
+    /// Executes one instruction or takes a due interrupt, returning `true` if an interrupt was
+    /// entered. Used by `forge-firmware` boundary watching.
+    #[cfg(feature = "firmware")]
+    pub fn step_watched<T: Bus>(&mut self, bus: &mut T) -> bool {
+        let before_nmi = self.wires.nmi_at;
+        let before_irq = self.wires.irq_at;
+        let before_pc = self.wires.pc;
+        let before_sp = self.sp;
+        if self.wires.now >= self.wires.wake {
+            self.service(bus);
+            let took_interrupt = (before_nmi != NEVER && self.wires.nmi_at == NEVER)
+                || (before_irq != NEVER && self.wires.irq_at == NEVER && self.sp != before_sp)
+                || (self.wires.pc != before_pc && self.sp == before_sp.wrapping_sub(3));
+            if took_interrupt {
+                return true;
+            }
+        }
+        self.step(bus);
+        if self.wires.now >= self.wires.wake {
+            self.service(bus);
+        }
+        false
+    }
+
     /// Runs until the frame's end. The last instruction can end after it.
     pub fn run_frame<T: Bus>(&mut self, bus: &mut T) {
         self.service(bus);

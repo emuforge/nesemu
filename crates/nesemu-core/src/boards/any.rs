@@ -35,6 +35,12 @@ trait Object: Send {
     fn added_state(&mut self, io: &mut StateIo, version: u32, played: Played);
     fn battery(&self) -> Option<&[u8]>;
     fn battery_mut(&mut self) -> Option<&mut [u8]>;
+    fn load_battery(&mut self, kept: &[u8]) -> bool;
+    fn fds_side_count(&self) -> usize;
+    fn fds_side(&self) -> Option<usize>;
+    fn set_fds_side(&mut self, side: Option<usize>);
+    fn set_fds_fast_loading(&mut self, on: bool);
+    fn set_fds_auto_flip(&mut self, on: bool);
 }
 
 impl<B: Board> Object for B {
@@ -112,6 +118,24 @@ impl<B: Board> Object for B {
     }
     fn battery_mut(&mut self) -> Option<&mut [u8]> {
         Board::battery_mut(self)
+    }
+    fn load_battery(&mut self, kept: &[u8]) -> bool {
+        Board::load_battery(self, kept)
+    }
+    fn fds_side_count(&self) -> usize {
+        Board::fds_side_count(self)
+    }
+    fn fds_side(&self) -> Option<usize> {
+        Board::fds_side(self)
+    }
+    fn set_fds_side(&mut self, side: Option<usize>) {
+        Board::set_fds_side(self, side);
+    }
+    fn set_fds_fast_loading(&mut self, on: bool) {
+        Board::set_fds_fast_loading(self, on);
+    }
+    fn set_fds_auto_flip(&mut self, on: bool) {
+        Board::set_fds_auto_flip(self, on);
     }
 }
 
@@ -218,5 +242,23 @@ impl<const WATCHES: bool, const COUNTS: bool, const SEES_PPU: bool> Board
     }
     fn battery_mut(&mut self) -> Option<&mut [u8]> {
         (*self.0).battery_mut()
+    }
+    fn load_battery(&mut self, kept: &[u8]) -> bool {
+        (*self.0).load_battery(kept)
+    }
+    fn fds_side_count(&self) -> usize {
+        (*self.0).fds_side_count()
+    }
+    fn fds_side(&self) -> Option<usize> {
+        (*self.0).fds_side()
+    }
+    fn set_fds_side(&mut self, side: Option<usize>) {
+        (*self.0).set_fds_side(side);
+    }
+    fn set_fds_fast_loading(&mut self, on: bool) {
+        (*self.0).set_fds_fast_loading(on);
+    }
+    fn set_fds_auto_flip(&mut self, on: bool) {
+        (*self.0).set_fds_auto_flip(on);
     }
 }

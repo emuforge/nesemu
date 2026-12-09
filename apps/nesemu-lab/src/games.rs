@@ -53,10 +53,18 @@ fn read(line: &'static str) -> Option<(&'static str, Game)> {
     Some((sha1, Game { id, release, name, publisher: next()?, aliases: next()? }))
 }
 
-/// Reads a game, and the SHA-1 of its ROM. Its file is only read.
+/// Reads a game (`.nes`, `.fds`, or `.qd`), and the SHA-1 of its ROM/disk image without the
+/// 16-byte iNES/fwNES header. Its file is only read.
 pub fn open(path: &Path) -> Result<(Vec<u8>, String), String> {
-    let data = files::read_game(path, &["nes"])?;
-    let sha1 = files::game_id(data.get(16..).ok_or("there is no game in it")?);
+    let data = files::read_game(path, &["nes", "fds", "qd"])?;
+    let body = if data.starts_with(b"NES\x1a") || data.starts_with(b"FDS\x1a") {
+        data.get(16..).ok_or("there is no game in it")?
+    } else if !data.is_empty() {
+        &data
+    } else {
+        return Err("there is no game in it".into());
+    };
+    let sha1 = files::game_id(body);
     Ok((data, sha1))
 }
 
@@ -70,9 +78,12 @@ pub fn find(path: &Path, found: &mut Vec<PathBuf>) -> Result<(), String> {
     }
     for entry in std::fs::read_dir(path).map_err(fail)? {
         let path = entry.map_err(fail)?.path();
-        let is_game = path
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("zip") || e.eq_ignore_ascii_case("nes"));
+        let is_game = path.extension().is_some_and(|e| {
+            e.eq_ignore_ascii_case("zip")
+                || e.eq_ignore_ascii_case("nes")
+                || e.eq_ignore_ascii_case("fds")
+                || e.eq_ignore_ascii_case("qd")
+        });
         if path.is_dir() || is_game {
             find(&path, found)?;
         }

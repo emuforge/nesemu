@@ -1,6 +1,9 @@
 //! Runs the core without a window, for developers: to time it, and to compare two builds frame by
 //! frame. forge's `tools/builds.py` uses it (`docs/testing.md`). It only reads games.
 
+#[cfg(feature = "firmware")]
+mod compare;
+
 use std::fmt::Write as _;
 use std::io::{BufWriter, Write as _};
 use std::path::Path;
@@ -25,6 +28,9 @@ usage: nesemu-dev COMMAND GAME [options]
   state    the state after frame --at, to --out
   shot     pictures after the frames --at (with commas), to --out-N.ppm
   ram      what is in memory at the end, in hex
+  compare  compares our FDS BIOS against --firmware DUMP via forge-firmware (requires --features firmware)
+  handoff  compares FDS cold-boot handoff against --firmware DUMP (requires --features firmware)
+  bootcheck checks whether an FDS game boots and draws a non-blank picture
 
   --movie FILE    what tools/movies/convert.py makes: 16 bytes for each frame
   --random N      N frames with buttons that look random, and are the same each time
@@ -33,6 +39,12 @@ usage: nesemu-dev COMMAND GAME [options]
   --frames N      how many frames (default: those of the movie)
   --after N       more frames without buttons
   --region KIND   ntsc, pal or dendy (default: what the header says)
+  --fast-load     FDS fast disk loading
+  --auto-flip     FDS automatic side flipping for unattended runs
+  --firmware FILE 8 KiB FDS BIOS dump for compare / handoff (developer's own console)
+  --detail N      print first N differing calls in compare
+  --only HEX      compare only calls to this hex address
+  --watch HEX     watch 8 bytes of RAM at this hex address in compare
   --headless      without a picture or sound
   --times N       run this often (default 1)
 
@@ -126,10 +138,12 @@ fn run(args: &[String]) -> Result<(), String> {
         get(name).map_or(Ok(otherwise), |n| n.parse().map_err(|_| format!("{name} {n}?")))
     };
     let [command, game, ..] = args else { return Err(USAGE.into()) };
-    if cfg!(feature = "shadow") && matches!(command.as_str(), "run" | "search") {
-        return Err("this build has the `shadow` switch, so its times mean nothing".into());
+    if (cfg!(feature = "shadow") || cfg!(feature = "firmware"))
+        && matches!(command.as_str(), "run" | "search")
+    {
+        return Err("this build has a developer switch, so its times mean nothing".into());
     }
-    let game = files::read_game(Path::new(game), &["nes"])?;
+    let game = files::read_game(Path::new(game), &["nes", "fds", "qd"])?;
     let region = match get("--region") {
         None => None,
         Some("ntsc") => Some(Region::Ntsc),
@@ -158,9 +172,13 @@ fn run(args: &[String]) -> Result<(), String> {
     let out = || get("--out").ok_or("--out is needed");
     let save = |name: &str, data: &[u8]| std::fs::write(name, data).map_err(|e| e.to_string());
     let headless = args.iter().any(|arg| arg == "--headless");
+    let fast_load = args.iter().any(|arg| arg == "--fast-load");
+    let auto_flip = args.iter().any(|arg| arg == "--auto-flip");
     let new = || {
         let mut nes = console::load_in(&game, 0, region).map_err(|e| format!("refused: {e}"))?;
         nes.set_headless(headless);
+        nes.set_fds_fast_loading(fast_load);
+        nes.set_fds_auto_flip(auto_flip);
         Ok::<_, String>(nes)
     };
     match command.as_str() {
@@ -228,6 +246,75 @@ fn run(args: &[String]) -> Result<(), String> {
                 text
             });
             println!("{hex}");
+        }
+        "bootcheck" => {
+            let mut nes = new()?;
+            let total = if frames > 0 { frames } else { 600 };
+            for frame in 0..total {
+                if play.presses.is_empty() && play.movie.is_empty() && !play.random {
+                    let start = if frame >= 180 && frame % 90 < 4 { 0x08 } else { 0 };
+                    nes.run_frame(Input::from([start, 0]));
+                } else {
+                    play.step(&mut *nes, frame);
+                }
+            }
+            let mut colors = std::collections::BTreeSet::new();
+            for &dot in nes.picture() {
+                colors.insert(dot);
+            }
+            let ram = nes.ram();
+            println!(
+                "frames={total} jammed={} colors={} reset_sig={:02X}{:02X} nmi_mode={:02X} irq_mode={:02X} sides={}",
+                nes.is_jammed(),
+                colors.len(),
+                ram[0x102],
+                ram[0x103],
+                ram[0x100],
+                ram[0x101],
+                nes.fds_side_count()
+            );
+        }
+        #[cfg(feature = "firmware")]
+        "compare" => {
+            let fw_path = get("--firmware").ok_or("--firmware PATH is needed for compare")?;
+            let fw_bytes = std::fs::read(fw_path).map_err(|e| format!("{fw_path}: {e}"))?;
+            let fw: [u8; 0x2000] = fw_bytes
+                .try_into()
+                .map_err(|_| format!("{fw_path}: expected 8192-byte FDS BIOS dump"))?;
+            let compare_frames = if frames > 0 { frames } else { 1200 };
+            let detail = number("--detail", 0)?;
+            let only = get("--only")
+                .map(|s| u32::from_str_radix(s.trim_start_matches("0x"), 16))
+                .transpose()
+                .map_err(|e| format!("--only: {e}"))?;
+            let watch = get("--watch")
+                .map(|s| {
+                    u32::from_str_radix(s.trim_start_matches("0x"), 16)
+                        .map(|addr| ("ram".to_string(), addr))
+                })
+                .transpose()
+                .map_err(|e| format!("--watch: {e}"))?;
+            compare::run_compare(
+                &game,
+                &fw,
+                compare_frames,
+                detail,
+                only,
+                watch,
+                &play.presses,
+                fast_load,
+                auto_flip,
+            )?;
+        }
+        #[cfg(feature = "firmware")]
+        "handoff" => {
+            let fw_path = get("--firmware").ok_or("--firmware PATH is needed for handoff")?;
+            let fw_bytes = std::fs::read(fw_path).map_err(|e| format!("{fw_path}: {e}"))?;
+            let fw: [u8; 0x2000] = fw_bytes
+                .try_into()
+                .map_err(|_| format!("{fw_path}: expected 8192-byte FDS BIOS dump"))?;
+            let max_frames = if frames > 0 { frames } else { 900 };
+            compare::run_handoff(&game, &fw, max_frames, fast_load)?;
         }
         _ => return Err(USAGE.into()),
     }

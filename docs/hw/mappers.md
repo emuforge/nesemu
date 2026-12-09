@@ -89,7 +89,7 @@ differently.
 | 80 | Taito X1-005 | 128 bytes of its own memory, behind a key. Own name tables |
 | 81 | NTDEC N715021, of *Super Gun* | the address has its bits |
 | 82 | Taito X1-017 | as 552, with the bits of a program bank in another order. No retail game in the list has it |
-| 85 | Konami VRC7 | VRC4's counter. **Without [its sound](apu.md#why-vrc7-is-silent).** Own name tables |
+| 85 | Konami VRC7 | VRC4's counter and [six FM channels](apu.md#vrc7-sound). Own name tables |
 | 86 | Jaleco JF-13 | without speech |
 | 87 | made of common chips | two bits choose the patterns, the other way around |
 | 88 | Namco 3433 and 3443 | as DxROM, with 128 KiB of patterns |

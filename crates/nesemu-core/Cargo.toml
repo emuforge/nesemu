@@ -16,6 +16,12 @@ workspace = true
 # For developers, and never in a build that is published or measured: each line that is drawn at
 # once is also drawn dot by dot, and has to be the same (docs/testing.md).
 shadow = []
+# For developers only (guides/firmware.md): lets `nesemu-dev compare --firmware PATH` load a
+# developer's own FDS BIOS dump to watch it at its boundary with `forge-firmware`. Never in
+# default, app, lab, or published builds.
+firmware = []
 
 [dependencies]
+forge-opll-patches = { git = "https://github.com/emuforge/forge", rev = "5415b3ce01de003e7c2dc35ca9101dad01450a19" }
 forge-state = { git = "https://github.com/emuforge/forge", rev = "5415b3ce01de003e7c2dc35ca9101dad01450a19" }
+forge-ym2413 = { git = "https://github.com/emuforge/forge", rev = "5415b3ce01de003e7c2dc35ca9101dad01450a19" }

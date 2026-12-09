@@ -182,7 +182,10 @@ fn write_picture(path: &Path, rgb: &[u8]) -> Result<(), String> {
 /// into `folder`.
 pub fn play(game: &[u8], seconds: u64, folder: &Path, record: &mut Record) -> Result<(), String> {
     let mut nes = match console::load(game, 0) {
-        Ok(nes) => nes,
+        Ok(mut nes) => {
+            nes.set_fds_auto_flip(true);
+            nes
+        }
         Err(why) => {
             (record.outcome, record.why) = (Outcome::BootError, cause(&why));
             return Ok(());
@@ -193,6 +196,7 @@ pub fn play(game: &[u8], seconds: u64, folder: &Path, record: &mut Record) -> Re
     let rate = nes.rate();
     let frames = (seconds as f64 * rate) as u32;
     let mut other = console::load(game, 0).map_err(|why| why.to_string())?;
+    other.set_fds_auto_flip(true);
     // The best pair that was proven. Of the same pair the last counts, as it is the most likely
     // to be in the game.
     let mut best = PAIRS.len();

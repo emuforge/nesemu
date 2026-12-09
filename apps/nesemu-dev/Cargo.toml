@@ -15,7 +15,11 @@ workspace = true
 [features]
 # Each line that is drawn at once is also drawn dot by dot, and has to be the same.
 shadow = ["nesemu-core/shadow"]
+# Watch a developer's own FDS BIOS dump at its boundary via forge-firmware (guides/firmware.md).
+# Off by default and never enabled in the app, lab, libretro, wasm, or published builds.
+firmware = ["dep:forge-firmware", "nesemu-core/firmware"]
 
 [dependencies]
 nesemu-core = { path = "../../crates/nesemu-core" }
 forge-app = { git = "https://github.com/emuforge/forge", rev = "5415b3ce01de003e7c2dc35ca9101dad01450a19" }
+forge-firmware = { git = "https://github.com/emuforge/forge", rev = "5415b3ce01de003e7c2dc35ca9101dad01450a19", optional = true }

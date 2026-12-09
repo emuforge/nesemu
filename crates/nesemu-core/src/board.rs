@@ -156,6 +156,33 @@ pub trait Board: Clone + Send + 'static {
     fn battery_mut(&mut self) -> Option<&mut [u8]> {
         None
     }
+    /// Restores battery/disk save data. Defaults to copying into [`Board::battery_mut`].
+    fn load_battery(&mut self, kept: &[u8]) -> bool {
+        match self.battery_mut() {
+            Some(memory) if memory.len() == kept.len() => {
+                memory.copy_from_slice(kept);
+                true
+            }
+            _ => false,
+        }
+    }
+    /// Number of FDS disk sides (0 for cartridge boards).
+    fn fds_side_count(&self) -> usize {
+        0
+    }
+    /// Active FDS disk side (`None` if ejected or not an FDS board).
+    fn fds_side(&self) -> Option<usize> {
+        None
+    }
+    /// Switches the active FDS disk side (`None` = eject).
+    fn set_fds_side(&mut self, _side: Option<usize>) {}
+    /// Enables or disables FDS fast loading.
+    fn set_fds_fast_loading(&mut self, _on: bool) {}
+    /// Enables or disables automatic FDS side flipping in unattended runs.
+    fn set_fds_auto_flip(&mut self, _on: bool) {}
+    /// Records a non-fetch data read of `$E000–$FFFF` during `forge-firmware` watching.
+    #[cfg(feature = "firmware")]
+    fn note_data_read(&mut self, _address: u16) {}
 }
 
 /// Why a game cannot be used.
@@ -560,6 +587,24 @@ impl<B: Board, const DENDY: bool> Board for Abroad<B, DENDY> {
     }
     fn battery_mut(&mut self) -> Option<&mut [u8]> {
         self.0.battery_mut()
+    }
+    fn load_battery(&mut self, kept: &[u8]) -> bool {
+        self.0.load_battery(kept)
+    }
+    fn fds_side_count(&self) -> usize {
+        self.0.fds_side_count()
+    }
+    fn fds_side(&self) -> Option<usize> {
+        self.0.fds_side()
+    }
+    fn set_fds_side(&mut self, side: Option<usize>) {
+        self.0.set_fds_side(side);
+    }
+    fn set_fds_fast_loading(&mut self, on: bool) {
+        self.0.set_fds_fast_loading(on);
+    }
+    fn set_fds_auto_flip(&mut self, on: bool) {
+        self.0.set_fds_auto_flip(on);
     }
 }
 

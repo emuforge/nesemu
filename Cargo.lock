@@ -629,6 +629,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "forge-firmware"
+version = "0.1.0"
+source = "git+https://github.com/emuforge/forge?rev=5415b3ce01de003e7c2dc35ca9101dad01450a19#5415b3ce01de003e7c2dc35ca9101dad01450a19"
+dependencies = [
+ "serde_json",
+ "sha1",
+]
+
+[[package]]
 name = "forge-lab"
 version = "0.1.0"
 source = "git+https://github.com/emuforge/forge?rev=5415b3ce01de003e7c2dc35ca9101dad01450a19#5415b3ce01de003e7c2dc35ca9101dad01450a19"
@@ -657,6 +666,11 @@ version = "0.1.0"
 source = "git+https://github.com/emuforge/forge?rev=5415b3ce01de003e7c2dc35ca9101dad01450a19#5415b3ce01de003e7c2dc35ca9101dad01450a19"
 
 [[package]]
+name = "forge-opll-patches"
+version = "0.1.0"
+source = "git+https://github.com/emuforge/forge?rev=5415b3ce01de003e7c2dc35ca9101dad01450a19#5415b3ce01de003e7c2dc35ca9101dad01450a19"
+
+[[package]]
 name = "forge-pulse"
 version = "0.1.0"
 source = "git+https://github.com/emuforge/forge?rev=5415b3ce01de003e7c2dc35ca9101dad01450a19#5415b3ce01de003e7c2dc35ca9101dad01450a19"
@@ -678,6 +692,14 @@ dependencies = [
  "forge-app",
  "log",
  "serde_json",
+]
+
+[[package]]
+name = "forge-ym2413"
+version = "0.1.0"
+source = "git+https://github.com/emuforge/forge?rev=5415b3ce01de003e7c2dc35ca9101dad01450a19#5415b3ce01de003e7c2dc35ca9101dad01450a19"
+dependencies = [
+ "forge-state",
 ]
 
 [[package]]
@@ -1290,7 +1312,9 @@ dependencies = [
 name = "nesemu-core"
 version = "0.1.0"
 dependencies = [
+ "forge-opll-patches",
  "forge-state",
+ "forge-ym2413",
 ]
 
 [[package]]
@@ -1298,6 +1322,7 @@ name = "nesemu-dev"
 version = "0.1.0"
 dependencies = [
  "forge-app",
+ "forge-firmware",
  "nesemu-core",
 ]
 
