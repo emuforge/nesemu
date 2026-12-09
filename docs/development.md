@@ -20,7 +20,9 @@ without the palettes). `nesemu-libretro` names the features it takes. The core n
 an extra, and the lab has none.
 
 On Linux, the app needs the development files of ALSA and udev (`libasound2-dev`
-and `libudev-dev` on Debian).
+and `libudev-dev` on Debian). On macOS, it needs Apple's command line tools
+(`xcode-select --install`), and no Xcode: it draws with Metal, whose shaders are compiled when
+the window opens.
 
 ```
 target/release/nesemu GAME [--fullscreen] [--volume N] [--data-dir DIR] [--frames N]
@@ -28,11 +30,11 @@ target/release/nesemu GAME [--fullscreen] [--volume N] [--data-dir DIR] [--frame
 ```
 
 `cargo build --release -p nesemu-libretro` makes the libretro core, `target/release/libnesemu_libretro.so`
-on Linux, and forge's `forge-libretro-check LIBRARY GAME` plays it without a window and checks
+on Linux and `.dylib` on macOS, and forge's `forge-libretro-check LIBRARY GAME` plays it without a window and checks
 its frames, a state, and loading it again.
 
 Its saves, states, screenshots, `settings.txt` and `controls.txt` are in `~/.local/share/nesemu` on
-Linux. With `--frames`, it says how long it took, how often it was late, and how
+Linux and in `~/Library/Application Support/nesemu` on macOS. With `--frames`, it says how long it took, how often it was late, and how
 often there was too little sound. For unattended runs, use `--volume 0` and a
 data folder of their own.
 
@@ -86,6 +88,11 @@ A change on `main` is on the site after its next hourly build.
 It needs Docker (or `CONTAINER_ENGINE=podman`). It makes an AppImage, a tarball
 and their checksums in `target/release-linux/dist`, for glibc 2.28 and newer. A
 build from somebody's machine has `-local` in its label, which `--version` says.
+
+On a Mac, `../forge/release/build-macos.sh .` makes `nesemu.app` in a zip, in
+`target/release-macos/dist`, for macOS 12 and later: for Apple silicon, or for Apple silicon and
+Intel Macs with `ARCHS="arm64 x86_64"` (Rust's `aarch64-apple-darwin` and `x86_64-apple-darwin`
+targets). It is signed ad hoc and not notarized.
 
 ## Checking savestates
 

@@ -19,7 +19,9 @@ next.
   settings (including disk side switching for FDS games), buttons that can be changed, fullscreen,
   screenshots, fast forward and ten savestate slots with pictures. Most of that is forge's, and
   works as in xbemu. The menu can choose NTSC, PAL or Dendy.
-  It was run on Linux with Wayland and with X11. Gamepads were not tried in the menu.
+  It was run on Linux with Wayland and with X11, and on macOS 27 with Metal (an Apple M2, and the
+  Intel build under Rosetta), where a person played with an Xbox controller. Gamepads were not
+  tried in the menu. Older versions of macOS than 27 were not run.
 - **Savestates** are checked on games, and
   [older ones are still read](savestates.md). A state has the game's save in it too.
 - **The reset button** is in the core (`Nes::reset`), and memory stays. The app's
@@ -42,7 +44,7 @@ for this: an agent looked at their pictures.
 | A list of wrong headers | [a few games](hw/files.md#when-the-header-is-wrong) |
 | Mapper 185 without a submapper | files in the old format |
 | UNIF and headerless cartridge files | all of them |
-| Rewind, and builds for anything but Linux on x86-64 | |
+| Rewind, and published builds for anything but Linux on x86-64 and Android (a Mac builds the macOS app by hand) | |
 
 **Some differences from the base are not explained,** and some things that the
 hardware does are not known. Both are with

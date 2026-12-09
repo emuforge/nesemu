@@ -10,7 +10,8 @@ a pre-release for that commit, with these files:
 - their checksums.
 
 **They are for Linux on x86-64,** with glibc 2.28 or newer. There is no build for
-Windows, macOS, ARM or musl yet. `nesemu --version` says which commit a build is
+Windows, ARM Linux or musl yet, and none for macOS in pre-releases: a Mac builds that by hand
+(below). `nesemu --version` says which commit a build is
 from. A pre-release is never the latest release. Stable releases are not made yet.
 
 After CI, forge's report of the build is added to its release, and sent to the
@@ -26,6 +27,17 @@ organization's Discord (`report.yml`).
 forge has to be beside this repository. It needs Docker, or Podman with
 `CONTAINER_ENGINE=podman`. The files are in `target/release-linux/dist`, and their
 label ends with `-local`.
+
+On a Mac:
+
+```
+../forge/release/build-macos.sh .                        # Apple silicon
+ARCHS="arm64 x86_64" ../forge/release/build-macos.sh .   # one app for Apple silicon and Intel
+```
+
+It needs Apple's command line tools and Rust's targets for the Macs it is for. The zip of
+`nesemu.app`, for macOS 12 and later, is in `target/release-macos/dist`, signed ad hoc and not
+notarized.
 
 ## What is published besides builds
 

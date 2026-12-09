@@ -11,6 +11,12 @@ chmod +x nesemu-*.AppImage
 ./nesemu-*.AppImage game.zip
 ```
 
+**On a Mac** (macOS 12 or later), `nesemu.app` is built with forge's `release/build-macos.sh`
+([development](development.md#a-release-build)). Opened from the Finder or the Dock, it asks
+which game to play. It is not notarized, so the first time macOS asks you to allow it, in System
+Settings, Privacy & Security. While it is in front, a gamepad's home button opens nesemu's menu,
+and not the system's.
+
 A game is a `.nes`, `.fds` or `.qd` file, or a `.zip` file with one in it. It is only read. For
 cartridges, the [header](hw/files.md) says which board it has, which console it is for, and what is
 plugged in. **When a header is wrong, the game can look wrong or not start.** FDS disk games boot
@@ -102,13 +108,15 @@ have, the save is first copied beside itself as `<id>.before-state-<n>.sav`, and
 last ten copies are kept. A state from another game, from the other kind of
 console, or with damage in it is refused, and the game goes on as it was.
 
-On Linux, all of this is in `~/.local/share/nesemu`. Use `--data-dir` for another
+On Linux, all of this is in `~/.local/share/nesemu`, and on macOS in
+`~/Library/Application Support/nesemu`. Use `--data-dir` for another
 folder.
 
 ## In a libretro front end
 
 nesemu is also a libretro core, for RetroArch and other libretro front ends. It is the library
-beside the program (`libnesemu_libretro.so` on Linux), and this puts it, with its `.info`, in the
+beside the program (`libnesemu_libretro.so` on Linux, `libnesemu_libretro.dylib` in the
+macOS app), and this puts it, with its `.info`, in the
 front end's folder of cores:
 
 ```
