@@ -85,7 +85,6 @@ list, 98% of the files get all of the above, but for one: Namco 163 keeps no lin
 | MMC5 and QTa (547) | nearly all of it: they have to know what the PPU does |
 | MMC2, MMC4 and Sunsoft-4 | passed waits, bytes read together, and what is found or kept for each line. Reading can change their banks |
 | Maxi 15 (234) and Oeka Kids (96) | the same. Oeka Kids also watches the PPU, so it draws no whole lines |
-| every board on a Dendy | they share code, which knows less of each board. Those that watch the PPU stay exact |
 
 ## How it is known to be the same
 

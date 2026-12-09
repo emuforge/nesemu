@@ -76,32 +76,30 @@ more than that, and are a `Board` themselves.
 
 ### Which boards share code
 
-A copy of the whole console for each board, and others for PAL and Dendy, makes the app
-large and its build slow. **So boards that few games have share code** (`boards/shared.rs`),
-and are called through a pointer. There is one copy for those that count cycles, and
-one for those that do not. These have their own:
+A copy of the whole console for every board makes the app large and its build slow. **So banked
+mappers that do not watch the PPU or act on reads share code** (`boards/shared.rs`), keeping
+`Memory` directly inline in `Banked` so program fetches and pattern/name-table reads are direct,
+while register writes and cycle counting go through a pointer. There is one copy for those that
+count cycles, and one for those that do not (including MMC1, UxROM, CNROM and AxROM).
 
-- the boards that most games have;
-- every board that watches the PPU, as a call at each of its addresses was clearly
-  slower;
-- MMC2, Sunsoft-4 and Maxi 15's D-1012, which are asked something at each read (`Mapper::READS`);
-- FME-7, whose games were slower when it was shared.
+These boards keep dedicated code of their own:
 
-A mapper that watches the PPU or has `READS` cannot be shared: that does not
-compile. **Measure before you share another one, or give one code of its own.**
+- **NROM, MMC5, Namco 163, VRC5 (QTa) and FDS**, which implement `Board` directly rather than
+  `Banked<M>`;
+- every banked mapper that watches the PPU (`Mapper::WATCHES`, such as MMC3, MMC3-like boards,
+  RAMBO-1, TC0190 with IRQ, Oeka Kids and FC-001);
+- every banked mapper asked on each read (`Mapper::READS`: MMC2/MMC4, Sunsoft-4, Maxi 15's D-1012
+  and G-0151);
+- **FME-7**, whose games were slower when shared.
+
+A mapper that watches the PPU or has `READS` cannot be shared: that does not compile. **Measure
+before sharing another one, or giving one code of its own.**
 
 ### PAL and Dendy
 
-`Abroad<B, DENDY>` puts any board in a PAL console, or in a Dendy. `CYCLE` and `DOT`
-are that console's when the code is compiled, so an NTSC game never has to ask which
-console it is in. Code that all boards share, such as a counter of cycles, reads
-them from `Wires` instead. Sound takes its tables when the console is made.
-
-**A third console for each board made the build of the core's tests 152 seconds
-long.** On a Dendy, all boards are behind a pointer (`boards/any.rs`), in five types:
-one for each kind of need that boards have (`WATCHES`, `COUNTS`, `SEES_PPU`). The
-build then took 106 seconds. In two games, a Dendy was 17% and 20% slower than NTSC,
-and still ran more than 1,000 frames a second.
+NTSC, PAL and Dendy share the same compiled console copies: the console stores its `Region` at
+runtime and reads `cycle` and `dot` lengths from it (and `Wires`), while sound takes its tables
+when the console is made. Every board keeps its full set of shortcuts on all three regions.
 
 ## Pictures and sound
 

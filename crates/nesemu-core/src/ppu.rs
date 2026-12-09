@@ -357,6 +357,7 @@ pub struct Ppu {
     target: usize,
     /// Makes no picture, but all that a program can see.
     pub headless: bool,
+    region: Region,
     lines: Box<Lines>,
 }
 
@@ -369,6 +370,11 @@ impl Default for Ppu {
 impl Ppu {
     /// A PPU that was just turned on. The memory's contents are the base's.
     pub fn new() -> Self {
+        Self::new_in(Region::Ntsc)
+    }
+
+    /// A PPU that was just turned on, in this kind of console.
+    pub fn new_in(region: Region) -> Self {
         let mut ppu = Self {
             ctrl: 0,
             mask: 0,
@@ -416,6 +422,7 @@ impl Ppu {
             colors: [0; 32],
             target: 0,
             headless: false,
+            region,
             lines: Box::new(Lines {
                 frame: 2,
                 kept: [Kept::default(); HEIGHT],
@@ -462,8 +469,8 @@ impl Ppu {
 
     /// Where the PPU is, in master clocks since the frame began.
     #[inline(always)]
-    pub fn position<B: Board>(&self) -> Clock {
-        (self.line_start + self.dot) * B::DOT
+    pub fn position(&self) -> Clock {
+        (self.line_start + self.dot) * self.region.dot()
     }
 
     /// The dot that it is on.
@@ -472,20 +479,21 @@ impl Ppu {
     }
 
     /// Turns a moment into a dot of the line that the PPU is on. It can be in another line.
-    pub fn dot_at<B: Board>(&self, at: Clock) -> Clock {
-        Self::dots::<B>(at).wrapping_sub(self.line_start)
+    pub fn dot_at(&self, at: Clock) -> Clock {
+        self.dots(at).wrapping_sub(self.line_start)
     }
 
     /// How many dots there are in this time. The base rounds it up on PAL, where a cycle is not a
     /// whole number of dots, and on Dendy.
     #[inline(always)]
-    fn dots<B: Board>(at: Clock) -> Clock {
-        if B::DOT == 5 { at.div_ceil(B::DOT) } else { at / B::DOT }
+    fn dots(&self, at: Clock) -> Clock {
+        if self.region.dot() == 5 { at.div_ceil(5) } else { at >> 2 }
     }
 
     /// Starts a frame, and says how long it is.
     pub fn begin_frame(&mut self, wires: &mut Wires) {
         let region = wires.region();
+        self.region = region;
         // Only an NTSC console has odd frames.
         self.odd = region == Region::Ntsc && !self.odd;
         self.target = 0;
@@ -513,7 +521,7 @@ impl Ppu {
     #[inline(always)]
     pub fn run_to<B: Board>(&mut self, wires: &mut Wires, board: &mut B, at: Clock) {
         if self.count < at {
-            self.count = self.dot_at::<B>(at);
+            self.count = self.dot_at(at);
             self.run(wires, board);
         }
     }
@@ -523,8 +531,8 @@ impl Ppu {
     ///
     /// Sprite 0 can only be hit in the lines after those that find it, and not before its place in
     /// them. Too many sprites are only found in a line that has at least 8, from dot 64 on.
-    pub fn find_still<B: Board>(&self, frame: Clock) -> Clock {
-        let now = self.position::<B>();
+    pub fn find_still(&self, frame: Clock) -> Clock {
+        let now = self.position();
         // The line before the first clears it, and can make the frame shorter.
         if self.dot >= PRE
             || !(0..VBLANK).contains(&self.line)
@@ -535,12 +543,12 @@ impl Ppu {
             return now;
         }
         // At the frame's end comes vertical blanking, which the last instructions can see.
-        let mut until = frame.saturating_sub(16 * B::DOT);
+        let mut until = frame.saturating_sub(16 * self.region.dot());
         if self.mask & mask::RENDERING == 0 {
             return until;
         }
         let line = self.line as Clock;
-        let start = |n: Clock| (self.line_start + (n - line) * LINE) * B::DOT;
+        let start = |n: Clock| (self.line_start + (n - line) * LINE) * self.region.dot();
         if self.status & status::SPRITE_0 == 0 {
             let units = &self.sprites.units[..self.sprites.active.min(8)];
             if units.iter().any(|unit| unit.zero != 0 && unit.shift < 8) {
@@ -551,7 +559,7 @@ impl Ppu {
             }
             let [y, _, _, x] = [0, 1, 2, 3].map(|i| Clock::from(self.oam[i]));
             if line < y + self.sprite_height {
-                until = until.min(start(line.max(y) + 1) + x * B::DOT);
+                until = until.min(start(line.max(y) + 1) + x * self.region.dot());
             }
         }
         if self.status & status::OVERFLOW == 0 {
@@ -568,7 +576,7 @@ impl Ppu {
             for (n, more) in (0..).zip(&more[..HEIGHT]) {
                 found += more;
                 if n >= from && found >= 8 {
-                    until = until.min(start(n) + 64 * B::DOT);
+                    until = until.min(start(n) + 64 * self.region.dot());
                     break;
                 }
             }
@@ -583,7 +591,7 @@ impl Ppu {
     /// The background's 32 tiles and the 2 that are fetched ahead are 8 dots apart, as are the 8
     /// sprites from dot 260. So of those that are in the upper table, only the first can count,
     /// and sprites only count more often, at most 4 times, when some are in each table.
-    pub fn quiet_until<B: Board>(&self, rises: u32) -> Clock {
+    pub fn quiet_until(&self, rises: u32) -> Clock {
         let drawing = self.mask & mask::RENDERING != 0 && self.count != NEVER;
         if rises == u32::MAX || !drawing || self.dot >= VBLANK_0 {
             return NEVER;
@@ -597,7 +605,7 @@ impl Ppu {
         // Tall sprites choose their own table, and those that are not there have the upper one.
         let mixed = tall
             && (self.oam_address & 3 != 0
-                || self.position::<B>() < self.careful_until
+                || self.position() < self.careful_until
                 || !odd(&self.oam[..])
                 || !odd(&self.second_oam[..]));
         // How many can count in each line after this one, and after how many more in this one;
@@ -610,11 +618,11 @@ impl Ppu {
         };
         let rises = rises.max(1);
         if rises <= each + extra && (extra != 0 || dot >= first) {
-            return self.position::<B>();
+            return self.position();
         }
         // The line before the first is a dot shorter in some frames.
         let lines = (rises - 1 - extra) / each;
-        (start + lines * (LINE - 1) + first) * B::DOT
+        (start + lines * (LINE - 1) + first) * self.region.dot()
     }
 
     /// Whether a frame's work is done, so that nothing is left to catch up with.
@@ -715,7 +723,7 @@ impl Ppu {
     pub fn open<B: Board>(&mut self, wires: &mut Wires, board: &mut B, address: u16) {
         self.bus.address = address;
         self.bus.latch = address as u8;
-        board.address_changed(wires, address, self.position::<B>());
+        board.address_changed(wires, address, self.position());
     }
 
     #[inline(always)]
@@ -921,8 +929,8 @@ impl Ppu {
     /// The line that sprites are fetched for. The chip compares only its low eight bits, so the
     /// pre-render line, 261, is line 5, or 55 on PAL and Dendy, where it is 311.
     #[inline(always)]
-    fn sprite_line<B: Board>(&self) -> u32 {
-        let pre_render = B::REGION.lines() - 1;
+    fn sprite_line(&self) -> u32 {
+        let pre_render = self.region.lines() - 1;
         if self.line == PRE_RENDER { pre_render & 0xff } else { self.line as u32 }
     }
 
@@ -931,10 +939,10 @@ impl Ppu {
         if self.ctrl & (ctrl::SPRITE_TABLE | ctrl::TALL) != 0 { 0x1ff0 } else { 0x0ff0 }
     }
 
-    fn sprite_address<B: Board>(&self, sprite: [u8; 4]) -> u16 {
+    fn sprite_address(&self, sprite: [u8; 4]) -> u16 {
         let [y, tile, attributes, _] = sprite;
         let flip = if attributes & 0x80 != 0 { 0xf } else { 0 };
-        let row = self.sprite_line::<B>().wrapping_sub(u32::from(y)) as u16 ^ flip;
+        let row = self.sprite_line().wrapping_sub(u32::from(y)) as u16 ^ flip;
         let base = if self.ctrl & ctrl::TALL != 0 {
             u16::from(tile & 1) << 12 | u16::from(tile & 0xfe) << 4 | (row & 8) << 1
         } else {
@@ -1113,7 +1121,7 @@ impl Ppu {
                 Next::Frame => return,
             }
         }
-        self.count = self.position::<B>();
+        self.count = self.position();
     }
 
     /// Whether the 256 dots from here can be drawn at once: nothing stops in them, and they
@@ -1157,7 +1165,7 @@ impl Ppu {
     /// Address line 12 rises at this dot of the line, after it was low.
     #[inline(always)]
     fn rise<B: Board>(&self, wires: &mut Wires, board: &mut B, dot: Clock) {
-        let at = (self.line_start + dot) * B::DOT;
+        let at = (self.line_start + dot) * self.region.dot();
         board.address_changed(wires, 0, at);
         board.address_changed(wires, 0x1000, at);
     }
@@ -1170,7 +1178,7 @@ impl Ppu {
         board.address_changed(wires, 0, 0);
         if self.ctrl & ctrl::BACKGROUND_TABLE != 0 {
             self.rise(wires, board, 4);
-            board.rose_again(wires, (self.line_start + 252) * B::DOT);
+            board.rose_again(wires, (self.line_start + 252) * self.region.dot());
         }
     }
 
@@ -1413,7 +1421,7 @@ impl Ppu {
             if B::LINES {
                 board.address_changed(wires, 0, 0);
                 let address = if at < self.sprites.used {
-                    self.sprite_address::<B>(sprite)
+                    self.sprite_address(sprite)
                 } else {
                     self.no_sprite_address()
                 };
@@ -1422,7 +1430,7 @@ impl Ppu {
                 }
             }
             let planes = (at < self.sprites.used).then(|| {
-                let address = self.sprite_address::<B>(sprite) & 0x1fff;
+                let address = self.sprite_address(sprite) & 0x1fff;
                 [board.pattern(address), board.pattern(address | 8)]
             });
             self.load_unit(slot, planes, sprite);
@@ -1554,13 +1562,13 @@ impl Ppu {
 
     /// The end of a line. The pre-render line of an odd frame stops a dot before its end: what
     /// `$2001` has by then decides whether the frame is a dot shorter.
-    fn end_line<B: Board>(&mut self) -> Next {
+    fn end_line(&mut self) -> Next {
         self.line += 1;
         if self.line == VBLANK {
             self.dot = VBLANK_0;
             // Nothing happens in the idle lines, so they are only passed.
-            self.line_start = self.line_start.wrapping_add(B::REGION.idle_lines() * LINE);
-            self.count = self.count.saturating_sub(B::REGION.idle_lines() * LINE);
+            self.line_start = self.line_start.wrapping_add(self.region.idle_lines() * LINE);
+            self.count = self.count.saturating_sub(self.region.idle_lines() * LINE);
             Next::Dot
         } else if self.line == 0 && self.odd {
             self.dot = 339;
@@ -1638,7 +1646,7 @@ impl Ppu {
             338 => {
                 self.open_name(wires, board);
                 self.reset_second();
-                return self.end_line::<B>();
+                return self.end_line();
             }
             339 | 340 => {
                 self.reset_second();
@@ -1721,7 +1729,7 @@ impl Ppu {
                 let address = if slot * 4 >= self.sprites.used {
                     self.no_sprite_address()
                 } else {
-                    self.sprite_address::<B>(self.second_sprite())
+                    self.sprite_address(self.second_sprite())
                 };
                 self.open(wires, board, address);
                 if self.line == 238 && self.dot == 316 {
@@ -1772,7 +1780,7 @@ impl Ppu {
         let slot = (dot.wrapping_sub(256) >> 3) as usize & 7;
         let sprite = [0, 1, 2, 3].map(|i| self.second_oam[slot * 4 + i]);
         let found = slot * 4 < self.sprites.used
-            && self.sprite_line::<B>().wrapping_sub(u32::from(sprite[0])) < self.sprite_height;
+            && self.sprite_line().wrapping_sub(u32::from(sprite[0])) < self.sprite_height;
         match (dot & 6, dot < 256) {
             (0, _) | (2, false) => self.open_name(wires, board),
             (2, true) => self.open_attribute(wires, board),
@@ -1782,7 +1790,7 @@ impl Ppu {
             }
             (4, false) => {
                 let address =
-                    if found { self.sprite_address::<B>(sprite) } else { self.no_sprite_address() };
+                    if found { self.sprite_address(sprite) } else { self.no_sprite_address() };
                 self.open(wires, board, address);
                 if found {
                     self.bus.pattern = u16::from(self.fetch_pattern(board));
@@ -1852,7 +1860,7 @@ impl Ppu {
                 for unit in &mut self.sprites.units[..active] {
                     unit.counter = 0;
                 }
-                let next = self.end_line::<B>();
+                let next = self.end_line();
                 if self.line != VBLANK {
                     self.background_mask = self.background_show[1];
                     self.sprite_mask = self.sprite_show[1];

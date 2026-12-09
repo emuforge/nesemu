@@ -8,8 +8,7 @@ use forge_state::{StateIo, Stateful};
 
 use crate::{
     apu::Apu,
-    board::{Abroad, Board, Cartridge, LoadError, Nrom, READS_ACT},
-    boards::any::Any,
+    board::{Board, Cartridge, LoadError, Nrom, READS_ACT},
     boards::bandai::{Fcg, Karaoke, OekaKids},
     boards::banks::{G101, Namco340, Sunsoft4, Tc0190, Vrc1, Vrc7, X1005, X1017},
     boards::camerica::{Camerica, GoldenFive},
@@ -79,6 +78,7 @@ pub struct Machine<B> {
     sprite_dma: SpriteDma,
     /// See [`Nes::set_headless`]. It is not saved.
     headless: bool,
+    region: Region,
 }
 
 impl<B: Board> Bus for Machine<B> {
@@ -99,7 +99,7 @@ impl<B: Board> Bus for Machine<B> {
                     && address >= READS_ACT
                     && let Some(dots) = self.board.before_read(address)
                 {
-                    self.update(wires, dots * B::DOT);
+                    self.update(wires, dots * self.region.dot());
                 }
                 #[cfg(feature = "firmware")]
                 if address >= 0xe000 && address != wires.pc {
@@ -120,7 +120,8 @@ impl<B: Board> Bus for Machine<B> {
     }
 
     fn run(&mut self, wires: &mut Wires) -> Clock {
-        if B::COUNTS && (!B::TIMED || self.board.interrupts_from(B::CYCLE) <= wires.now) {
+        if B::COUNTS && (!B::TIMED || self.board.interrupts_from(self.region.cycle()) <= wires.now)
+        {
             self.count_cycles(wires);
         }
         // The PPU comes first, as in the base. The cycles that DMA takes below are for the next
@@ -129,18 +130,18 @@ impl<B: Board> Bus for Machine<B> {
         if B::LINES {
             // At the frame's end, the PPU's NMI can come before the last instructions end, and
             // the frame can be a dot shorter. As with each instruction's end, they see both.
-            let last = wires.frame.saturating_sub(16 * B::DOT);
-            quiet = self.ppu.quiet_until::<B>(self.board.rises_left()).min(last);
+            let last = wires.frame.saturating_sub(16 * self.region.dot());
+            quiet = self.ppu.quiet_until(self.board.rises_left()).min(last);
             if quiet <= wires.now {
                 self.ppu.run_to(wires, &mut self.board, wires.now);
-                quiet = self.ppu.quiet_until::<B>(self.board.rises_left()).min(last);
+                quiet = self.ppu.quiet_until(self.board.rises_left()).min(last);
             }
         } else if B::WATCHES {
             self.ppu.run_to(wires, &mut self.board, wires.now);
         }
         // This is between instructions, so a first read that is due halts the next one's fetch.
         self.run_first_read(wires, wires.now, wires.pc);
-        if self.apu.dmc_at + 2 * B::CYCLE < wires.now {
+        if self.apu.dmc_at + 2 * self.region.cycle() < wires.now {
             self.run_dmc(wires, wires.now, 0);
         }
         if self.apu.is_irq_due(wires.now) {
@@ -151,11 +152,11 @@ impl<B: Board> Bus for Machine<B> {
             return wires.now + 1;
         }
         if B::TIMED {
-            quiet = quiet.min(self.board.interrupts_from(B::CYCLE));
+            quiet = quiet.min(self.board.interrupts_from(self.region.cycle()));
         }
         let next = self.apu.next();
         // What halts the very next cycle is left to its read.
-        let next = if next <= wires.now { wires.now + B::CYCLE } else { next };
+        let next = if next <= wires.now { wires.now + self.region.cycle() } else { next };
         // DMA can have taken cycles since.
         next.min(quiet.max(wires.now + 1))
     }
@@ -163,17 +164,17 @@ impl<B: Board> Bus for Machine<B> {
     #[inline(always)]
     fn dma(&mut self, wires: &mut Wires, address: u16) {
         self.run_first_read(wires, wires.now, address);
-        if self.apu.dmc_at + 2 * B::CYCLE <= wires.now {
+        if self.apu.dmc_at + 2 * self.region.cycle() <= wires.now {
             self.run_dmc(wires, wires.now, address);
         }
     }
 }
 
 impl<B: Board> Machine<B> {
-    fn new(board: B) -> Self {
+    fn new(board: B, region: Region) -> Self {
         Self {
-            ppu: Ppu::new(),
-            apu: Apu::new(B::REGION),
+            ppu: Ppu::new_in(region),
+            apu: Apu::new(region),
             board,
             latch: 0,
             latched_at: [0; 8],
@@ -186,6 +187,7 @@ impl<B: Board> Machine<B> {
             strobe_at: 0,
             sprite_dma: None,
             headless: false,
+            region,
         }
     }
 
@@ -261,7 +263,7 @@ impl<B: Board> Machine<B> {
     fn ppu_changed(&mut self, wires: &Wires) {
         self.ppu.still_until = 0;
         if self.ppu.is_drawing() {
-            self.ppu.careful_until = wires.now + 2 * LINE * B::DOT;
+            self.ppu.careful_until = wires.now + 2 * LINE * self.region.dot();
         }
     }
 
@@ -269,14 +271,18 @@ impl<B: Board> Machine<B> {
     fn read_device(&mut self, wires: &mut Wires, address: u16) -> u8 {
         match address {
             0x3000 => {
-                self.update(wires, B::DOT);
+                self.update(wires, self.region.dot());
                 self.latch
             }
             0x2000..0x4000 => match address & 7 {
                 2 => self.read_ppu_status(wires, address),
                 4 => self.read_oam(wires),
                 7 => self.read_ppu_data(wires, address),
-                _ if wires.total() - self.latched_at[0] > DECAY * u64::from(B::CYCLE) => 0,
+                _ if wires.total() - self.latched_at[0]
+                    > DECAY * u64::from(self.region.cycle()) =>
+                {
+                    0
+                }
                 _ => self.latch,
             },
             0x4009 | 0x400d => wires.bus,
@@ -333,7 +339,7 @@ impl<B: Board> Machine<B> {
                 1 => self.write_ppu_mask(wires, data),
                 2 => self.set_latch(wires, data),
                 3 => {
-                    self.update(wires, B::DOT);
+                    self.update(wires, self.region.dot());
                     self.ppu.oam_address = data;
                     self.set_latch(wires, data);
                 }
@@ -352,10 +358,10 @@ impl<B: Board> Machine<B> {
             0x4015 => {
                 // DMA that halts the processor by the next cycle is done before this counts.
                 self.dma(wires, 0);
-                let soon = wires.now + B::CYCLE;
+                let soon = wires.now + self.region.cycle();
                 self.run_first_read(wires, soon, 0);
-                let soon = wires.now + B::CYCLE;
-                if self.apu.dmc_at + 2 * B::CYCLE <= soon {
+                let soon = wires.now + self.region.cycle();
+                if self.apu.dmc_at + 2 * self.region.cycle() <= soon {
                     self.run_dmc(wires, soon, 0);
                 }
                 self.dma(wires, 0);
@@ -372,7 +378,7 @@ impl<B: Board> Machine<B> {
             }
             0x4020.. => {
                 if let Some(dots) = self.board.before_write(wires.now, address, data) {
-                    self.update(wires, dots * B::DOT);
+                    self.update(wires, dots * self.region.dot());
                 }
                 if B::SEES_PPU && address < 0x6000 {
                     self.count_cycles(wires);
@@ -390,7 +396,7 @@ impl<B: Board> Machine<B> {
     }
 
     fn write_ppu_ctrl(&mut self, wires: &mut Wires, data: u8) {
-        self.update(wires, B::DOT);
+        self.update(wires, self.region.dot());
         if !self.registers_listen(wires) {
             return;
         }
@@ -400,8 +406,8 @@ impl<B: Board> Machine<B> {
         let was_on = ppu.ctrl & ctrl::NMI != 0;
         ppu.ctrl = data;
         let on = data & ctrl::NMI != 0 && ppu.status & status::VBLANK != 0;
-        let at = wires.now + B::DOT;
-        if on && !was_on && at < B::REGION.vblank_end() {
+        let at = wires.now + self.region.dot();
+        if on && !was_on && at < self.region.vblank_end() {
             wires.nmi(at);
         }
         self.set_latch(wires, data);
@@ -416,14 +422,14 @@ impl<B: Board> Machine<B> {
         }
         self.dma(wires, 0);
         let at = wires.now;
-        if at > self.ppu.position::<B>() + B::DOT {
-            self.ppu.run_to(wires, &mut self.board, at - B::DOT);
+        if at > self.ppu.position() + self.region.dot() {
+            self.ppu.run_to(wires, &mut self.board, at - self.region.dot());
         }
         let listens = self.registers_listen(wires);
         if listens && (self.ppu.mask ^ data) & (mask::EMPHASIS | mask::GREY) != 0 {
             self.ppu.update_colors(data);
         }
-        self.ppu.run_to(wires, &mut self.board, at + 3 * B::DOT);
+        self.ppu.run_to(wires, &mut self.board, at + 3 * self.region.dot());
         if !listens {
             return;
         }
@@ -446,9 +452,9 @@ impl<B: Board> Machine<B> {
         if B::SEES_PPU || B::WATCHES && !B::LINES {
             return false;
         }
-        let soon = wires.now + STILL_DOTS * B::DOT;
+        let soon = wires.now + STILL_DOTS * self.region.dot();
         if soon >= self.ppu.still_until {
-            self.ppu.still_until = self.ppu.find_still::<B>(wires.frame);
+            self.ppu.still_until = self.ppu.find_still(wires.frame);
         }
         soon < self.ppu.still_until
     }
@@ -459,7 +465,7 @@ impl<B: Board> Machine<B> {
         self.dma(wires, address);
         let still = self.status_is_still(wires);
         if !still {
-            self.ppu.run_to(wires, &mut self.board, wires.now + B::DOT);
+            self.ppu.run_to(wires, &mut self.board, wires.now + self.region.dot());
         }
         let begin = self.ppu.status as u8;
         let before = (self.latch, self.ppu.scroll.second, self.ppu.status);
@@ -468,9 +474,9 @@ impl<B: Board> Machine<B> {
         self.ppu.scroll.second = false;
         self.dma(wires, 0);
         if still {
-            self.ppu.owed = wires.now + 2 * B::DOT;
+            self.ppu.owed = wires.now + 2 * self.region.dot();
         } else {
-            self.ppu.run_to(wires, &mut self.board, wires.now + 2 * B::DOT);
+            self.ppu.run_to(wires, &mut self.board, wires.now + 2 * self.region.dot());
         }
         let sprites = (status::OVERFLOW | status::SPRITE_0) as u8;
         let flags = begin & (!sprites | self.ppu.status as u8);
@@ -478,7 +484,7 @@ impl<B: Board> Machine<B> {
         self.keep_latch(wires, 0xe0);
         let mut kept = 0xe0;
         for (i, at) in self.latched_at[..5].iter().enumerate() {
-            kept |= u8::from(wires.total() - at < DECAY * u64::from(B::CYCLE)) << i;
+            kept |= u8::from(wires.total() - at < DECAY * u64::from(self.region.cycle())) << i;
         }
         if still && before == (self.latch, self.ppu.scroll.second, self.ppu.status) {
             self.wait_for_status(wires, kept);
@@ -491,18 +497,18 @@ impl<B: Board> Machine<B> {
     /// Reading `$2002` again gives the same until it can change. A program that waits for that can
     /// pass the time at once, until just before.
     fn wait_for_status(&self, wires: &mut Wires, kept: u8) {
-        wires.wake_at(self.ppu.still_until - STILL_DOTS * B::DOT);
+        wires.wake_at(self.ppu.still_until - STILL_DOTS * self.region.dot());
         for (i, at) in self.latched_at[..5].iter().enumerate() {
             // This bit of the latch is seen until it fades.
             if self.latch & kept & 1 << i != 0 {
-                let left = at + DECAY * u64::from(B::CYCLE) - wires.total();
+                let left = at + DECAY * u64::from(self.region.cycle()) - wires.total();
                 wires.wake_at(wires.now.saturating_add(left as Clock));
             }
         }
     }
 
     fn write_oam(&mut self, wires: &mut Wires, data: u8) {
-        self.update(wires, B::DOT);
+        self.update(wires, self.region.dot());
         self.set_latch(wires, data);
         if self.ppu.is_drawing() {
             // Nothing is written, but the address moves to the next sprite.
@@ -520,32 +526,33 @@ impl<B: Board> Machine<B> {
     }
 
     fn read_oam(&mut self, wires: &mut Wires) -> u8 {
-        let lines = wires.now.wrapping_sub(wires.frame - 241 * LINE * B::DOT);
-        let data = if self.ppu.mask & mask::RENDERING == 0 || lines >= 240 * LINE * B::DOT {
-            self.ppu.oam[usize::from(self.ppu.oam_address)]
-        } else {
-            // The dot is of the line that the PPU is on, so what `$2002` left out counts here.
-            self.ppu.run_to(wires, &mut self.board, self.ppu.owed);
-            self.dma(wires, 0);
-            let at = wires.now + B::DOT;
-            let dot = self.ppu.dot_at::<B>(at);
-            // Catching up can end in another line. This dot is of the one it began in.
-            self.ppu.run_to(wires, &mut self.board, at);
-            match dot.wrapping_sub(257) {
-                // Four bytes for each sprite, of which the last is there for five dots.
-                fetch @ 0..64 => {
-                    let byte = (fetch >> 3) * 4 + (fetch & 7).min(3);
-                    self.ppu.second_oam[byte as usize & 0x1f]
+        let lines = wires.now.wrapping_sub(wires.frame - 241 * LINE * self.region.dot());
+        let data =
+            if self.ppu.mask & mask::RENDERING == 0 || lines >= 240 * LINE * self.region.dot() {
+                self.ppu.oam[usize::from(self.ppu.oam_address)]
+            } else {
+                // The dot is of the line that the PPU is on, so what `$2002` left out counts here.
+                self.ppu.run_to(wires, &mut self.board, self.ppu.owed);
+                self.dma(wires, 0);
+                let at = wires.now + self.region.dot();
+                let dot = self.ppu.dot_at(at);
+                // Catching up can end in another line. This dot is of the one it began in.
+                self.ppu.run_to(wires, &mut self.board, at);
+                match dot.wrapping_sub(257) {
+                    // Four bytes for each sprite, of which the last is there for five dots.
+                    fetch @ 0..64 => {
+                        let byte = (fetch >> 3) * 4 + (fetch & 7).min(3);
+                        self.ppu.second_oam[byte as usize & 0x1f]
+                    }
+                    _ => self.ppu.oam_data,
                 }
-                _ => self.ppu.oam_data,
-            }
-        };
+            };
         self.set_latch(wires, data);
         data
     }
 
     fn write_ppu_scroll(&mut self, wires: &mut Wires, data: u8) {
-        self.update(wires, B::DOT);
+        self.update(wires, self.region.dot());
         if !self.registers_listen(wires) {
             return;
         }
@@ -562,7 +569,7 @@ impl<B: Board> Machine<B> {
     }
 
     fn write_ppu_address(&mut self, wires: &mut Wires, data: u8) {
-        self.update(wires, B::DOT);
+        self.update(wires, self.region.dot());
         if !self.registers_listen(wires) {
             return;
         }
@@ -573,7 +580,7 @@ impl<B: Board> Machine<B> {
         if second {
             scroll.latch = scroll.latch & 0x7f00 | u16::from(data);
             // The new address is in use three dots later.
-            self.update(wires, 3 * B::DOT);
+            self.update(wires, 3 * self.region.dot());
             self.ppu.scroll.address = self.ppu.scroll.latch;
             self.scroll_changed(wires);
         } else {
@@ -607,7 +614,7 @@ impl<B: Board> Machine<B> {
     }
 
     fn write_ppu_data(&mut self, wires: &mut Wires, data: u8) {
-        self.update(wires, 4 * B::DOT);
+        self.update(wires, 4 * self.region.dot());
         let address = self.ppu.scroll.address & 0x3fff;
         self.next_ppu_address();
         if self.ppu.is_drawing() {
@@ -633,7 +640,7 @@ impl<B: Board> Machine<B> {
 
     fn read_ppu_data(&mut self, wires: &mut Wires, address: u16) -> u8 {
         let before = self.latch;
-        self.update_for(wires, B::DOT, address);
+        self.update_for(wires, self.region.dot(), address);
         // A read right after another gets what that one left.
         let again = wires.total() - self.data_read_at <= READ_AGAIN;
         self.data_read_at = wires.total();
@@ -660,7 +667,7 @@ impl<B: Board> Machine<B> {
         // While the PPU draws, the buffer is filled some dots later, from the address that the
         // fetch has out. If the fetch is putting one out just then, the latch gets what was on
         // the data bus instead.
-        self.update(wires, 7 * B::DOT);
+        self.update(wires, 7 * self.region.dot());
         if self.ppu.dot() & 1 != 0 {
             self.ppu.bus.latch = self.ppu.bus.data;
         }
@@ -703,7 +710,8 @@ impl<B: Board> Machine<B> {
     fn show_strobe(&mut self, wires: &Wires) {
         if self.strobe_on
             && !self.strobe_seen
-            && (!self.apu.is_put_cycle(self.strobe_at) || wires.now > self.strobe_at + B::CYCLE)
+            && (!self.apu.is_put_cycle(self.strobe_at)
+                || wires.now > self.strobe_at + self.region.cycle())
         {
             self.strobe_seen = true;
             self.strobe(true);
@@ -729,40 +737,40 @@ impl<B: Board> Machine<B> {
 
     fn write_sprite_dma(&mut self, wires: &mut Wires, page: u8) {
         // Of two writes in a row, only the second counts.
-        if wires.is_write_cycle(wires.now + B::CYCLE) {
+        if wires.is_write_cycle(wires.now + self.region.cycle()) {
             return;
         }
-        self.update(wires, B::DOT);
+        self.update(wires, self.region.dot());
         wires.halt_for_dma();
-        wires.steal(B::CYCLE);
+        wires.steal(self.region.cycle());
         let hidden = self.ppu.mask & mask::RENDERING == 0
-            || wires.now <= B::REGION.vblank_end() - 512 * B::CYCLE;
+            || wires.now <= self.region.vblank_end() - 512 * self.region.cycle();
         let simple =
             self.ppu.oam_address == 0 && page < 0x20 && !wires.apu_registers_answer() && hidden;
         // Reads are in get cycles.
         if !self.apu.is_put_cycle(wires.now) {
-            wires.steal(B::CYCLE);
+            wires.steal(self.region.cycle());
         }
         let first = u16::from(page) << 8;
         for i in 0..=255u8 {
             self.sprite_dma = Some(i);
             let source = first | u16::from(i);
             if simple {
-                wires.steal(B::CYCLE);
+                wires.steal(self.region.cycle());
                 self.dma(wires, 0);
                 let data = wires.ram[usize::from(source & 0x7ff)];
                 self.ppu.oam[usize::from(i)] = if i & 3 == 2 { data & 0xe3 } else { data };
-                wires.steal(B::CYCLE);
+                wires.steal(self.region.cycle());
                 self.dma(wires, 0);
                 continue;
             }
             let data = self.read_for_sprite_dma(wires, source);
             wires.bus = data;
             self.set_latch(wires, data);
-            wires.steal(B::CYCLE);
+            wires.steal(self.region.cycle());
             self.dma(wires, 0);
-            self.update(wires, B::DOT);
-            wires.steal(B::CYCLE);
+            self.update(wires, self.region.dot());
+            wires.steal(self.region.cycle());
             self.dma(wires, 0);
             if self.ppu.is_drawing() {
                 self.latch = 0xff;
@@ -808,7 +816,7 @@ impl<B: Board> Machine<B> {
             if let Some(at) = self.apu.play_bit() {
                 self.read_sample(wires, at, address, 0);
             }
-            if self.apu.dmc_at + 2 * B::CYCLE > to {
+            if self.apu.dmc_at + 2 * self.region.cycle() > to {
                 break;
             }
         }
@@ -823,7 +831,7 @@ impl<B: Board> Machine<B> {
 
     #[cold]
     fn run_pending_read(&mut self, wires: &mut Wires, to: Clock, address: u16) {
-        let halt = self.apu.dmc.load_at + 2 * B::CYCLE;
+        let halt = self.apu.dmc.load_at + 2 * self.region.cycle();
         if halt > to {
             return;
         }
@@ -834,7 +842,7 @@ impl<B: Board> Machine<B> {
                 if start > wires.now || !wires.is_write_cycle(start) {
                     break;
                 }
-                start += B::CYCLE;
+                start += self.region.cycle();
             }
             if start > wires.now {
                 wires.wake_at(start);
@@ -842,7 +850,7 @@ impl<B: Board> Machine<B> {
             }
         }
         // A bit that is due before the byte is read does not find it.
-        if self.apu.dmc_at < halt + 2 * B::CYCLE {
+        if self.apu.dmc_at < halt + 2 * self.region.cycle() {
             self.run_dmc(wires, to, 0);
         }
         let load_at = std::mem::take(&mut self.apu.dmc.load_at);
@@ -855,18 +863,18 @@ impl<B: Board> Machine<B> {
     /// Halts the processor and reads a byte of the sample. `address` is what the processor is
     /// reading, or zero. `parity` is 1 when the halt was planned for a get cycle.
     fn read_sample(&mut self, wires: &mut Wires, at: Clock, address: u16, parity: u32) {
-        let halt = at + 2 * B::CYCLE;
+        let halt = at + 2 * self.region.cycle();
         // It waits while the processor writes, and until the channel is on. Each cycle it waits
         // moves the halt to the other kind of cycle.
         let mut delay = 0;
         let enabled_at = std::mem::take(&mut self.apu.dmc.enabled_at);
-        if halt < enabled_at && enabled_at - halt <= 3 * B::CYCLE {
-            while delay < 3 && halt + delay * B::CYCLE < enabled_at {
+        if halt < enabled_at && enabled_at - halt <= 3 * self.region.cycle() {
+            while delay < 3 && halt + delay * self.region.cycle() < enabled_at {
                 delay += 1;
             }
         }
         if self.sprite_dma.is_none() {
-            while delay < 3 && wires.is_write_cycle(halt + delay * B::CYCLE) {
+            while delay < 3 && wires.is_write_cycle(halt + delay * self.region.cycle()) {
                 delay += 1;
             }
         }
@@ -885,7 +893,7 @@ impl<B: Board> Machine<B> {
                 self.read_onto_buses(wires, address);
             }
         }
-        wires.steal(cycles * B::CYCLE);
+        wires.steal(cycles * self.region.cycle());
         let source = self.apu.dmc.address;
         let byte = self.read(wires, source);
         if halted {
@@ -896,7 +904,7 @@ impl<B: Board> Machine<B> {
                 self.read_onto_buses(wires, register);
             }
         }
-        self.apu.take_byte(wires, byte, halt + (cycles - 1) * B::CYCLE);
+        self.apu.take_byte(wires, byte, halt + (cycles - 1) * self.region.cycle());
     }
 
     /// Brings everything to the end of the frame, and counts from the next one.
@@ -904,12 +912,12 @@ impl<B: Board> Machine<B> {
         self.ppu.end_frame(wires, &mut self.board);
         let frame = wires.frame;
         while self.apu.dmc_at < frame {
-            let to = self.apu.dmc_at + 2 * B::CYCLE;
+            let to = self.apu.dmc_at + 2 * self.region.cycle();
             self.run_dmc(wires, to, 0);
         }
         let load_at = self.apu.dmc.load_at;
         if load_at != 0 && load_at < frame {
-            self.run_first_read(wires, load_at + 2 * B::CYCLE, 0);
+            self.run_first_read(wires, load_at + 2 * self.region.cycle(), 0);
         }
         self.apu.run_to(wires.now);
         self.board.add_sound(wires.now, self.apu.sound.samples_mut());
@@ -946,8 +954,14 @@ impl Console<Nrom> {
 impl<B: Board> Console<B> {
     /// Turns the console on with this board.
     pub fn new(board: B, ram_fill: u8) -> Self {
-        let mut machine = Machine::new(board);
-        let mut cpu = Cpu::new(Box::new([ram_fill; 0x800]), B::REGION.frame(), [B::CYCLE, B::DOT]);
+        Self::new_in(board, B::REGION, ram_fill)
+    }
+
+    /// Turns the console on with this board, in this kind of console.
+    pub fn new_in(board: B, region: Region, ram_fill: u8) -> Self {
+        let mut machine = Machine::new(board, region);
+        let mut cpu =
+            Cpu::new(Box::new([ram_fill; 0x800]), region.frame(), [region.cycle(), region.dot()]);
         cpu.boot(&mut machine, 0);
         Self { cpu, machine }
     }
@@ -955,7 +969,7 @@ impl<B: Board> Console<B> {
     /// Presses the reset button, between two frames. The memory stays.
     pub fn reset(&mut self) {
         let Self { cpu, machine: m } = self;
-        cpu.reset(B::REGION.frame());
+        cpu.reset(m.region.frame());
         let frame_counter = m.apu.reset();
         m.pads = [Pad::NEW; 2];
         m.ports.reset();
@@ -996,11 +1010,11 @@ impl<B: Board> Console<B> {
         let Self { cpu, machine: m } = self;
         // A state from another kind of console cannot be used. NTSC's frames have lengths of
         // their own. PAL's and Dendy's are the same, so only Dendy's states have this section.
-        if B::REGION == Region::Dendy {
+        if m.region == Region::Dendy {
             io.section(DENDY, 1, |_, _| {});
         }
         io.section(*b"CPU ", 1, |io, _| io.io(cpu));
-        if !ppu::is_frame(B::REGION, cpu.wires.frame) {
+        if !ppu::is_frame(m.region, cpu.wires.frame) {
             io.fail(ANOTHER_KIND);
         }
         io.section(*b"PPU ", 1, |io, _| io.io(&mut m.ppu));
@@ -1085,7 +1099,7 @@ impl<B: Board> Console<B> {
     /// Master clocks per frame.
     #[cfg(feature = "firmware")]
     pub fn frame_clocks(&self) -> u64 {
-        u64::from(B::REGION.frame())
+        u64::from(self.machine.region.frame())
     }
 }
 
@@ -1112,21 +1126,6 @@ impl Console<Fds> {
     pub fn load_fds_builtin(file: &[u8], ram_fill: u8) -> Result<Self, LoadError> {
         let board = Fds::new(file, Region::Ntsc)?;
         Ok(Self::new(board, ram_fill))
-    }
-}
-
-/// A Dendy with this board. Boards with the same needs share its code.
-fn dendy<B: Board>(board: B, ram_fill: u8) -> Box<dyn Nes> {
-    fn on<B: Board>(board: B, ram_fill: u8) -> Box<dyn Nes> {
-        Box::new(Console::new(Abroad::<_, true>(board), ram_fill))
-    }
-    match (B::WATCHES, B::COUNTS, B::SEES_PPU) {
-        (false, false, false) => on(Any::<false, false, false>::new(board), ram_fill),
-        (true, false, false) => on(Any::<true, false, false>::new(board), ram_fill),
-        (true, true, false) => on(Any::<true, true, false>::new(board), ram_fill),
-        (false, true, false) => on(Any::<false, true, false>::new(board), ram_fill),
-        (false, true, true) => on(Any::<false, true, true>::new(board), ram_fill),
-        needs => unreachable!("no board needs {needs:?}"),
     }
 }
 
@@ -1215,7 +1214,7 @@ impl<B: Board> Nes for Console<B> {
         Console::run_frame(self, input);
     }
     fn region(&self) -> Region {
-        B::REGION
+        self.machine.region
     }
     #[cfg(test)]
     fn shape(&mut self) -> u64 {
@@ -1259,7 +1258,7 @@ impl<B: Board> Nes for Console<B> {
     }
     fn load(&mut self, state: &[u8]) -> Result<(), String> {
         let tags = forge_state::check(state)?;
-        if tags.contains(&DENDY) != (B::REGION == Region::Dendy) {
+        if tags.contains(&DENDY) != (self.machine.region == Region::Dendy) {
             return Err(ANOTHER_KIND.into());
         }
         // Only what is saved is changed by loading, so that can be put back.
@@ -1320,11 +1319,7 @@ pub fn load_in(
     region: Option<Region>,
 ) -> Result<Box<dyn Nes>, LoadError> {
     fn on<B: Board>(board: B, (region, ram_fill): (Region, u8)) -> Box<dyn Nes> {
-        match region {
-            Region::Ntsc => Box::new(Console::new(board, ram_fill)),
-            Region::Pal => Box::new(Console::new(Abroad::<_, false>(board), ram_fill)),
-            Region::Dendy => dendy(board, ram_fill),
-        }
+        Box::new(Console::new_in(board, region, ram_fill))
     }
     fn rare<M: Mapper>(
         c: &Cartridge,
@@ -1349,14 +1344,14 @@ pub fn load_in(
     let mut nes = match (c.mapper, c.submapper) {
         (0, _) if c.work != 0 => rare(&c, NromWork, made)?,
         (0, _) => on(Nrom::new(&c)?, made),
-        (1, _) => on(Banked::new(&c, Mmc1::NEW)?, made),
-        (2, _) => on(Banked::new(&c, Uxrom)?, made),
-        (3, _) => on(Banked::new(&c, Cnrom)?, made),
+        (1, _) => rare(&c, Mmc1::NEW, made)?,
+        (2, _) => rare(&c, Uxrom, made)?,
+        (3, _) => rare(&c, Cnrom, made)?,
         (4, 1) => on(Banked::new(&c, Mmc3::MMC6)?, made),
         (4, 3) => on(Banked::new(&c, Mmc3::MC_ACC)?, made),
         (4, _) => on(Banked::new(&c, Mmc3::NEW)?, made),
         (5, _) => on(Mmc5::new(&c)?, made),
-        (7, _) => on(Banked::new(&c, Axrom)?, made),
+        (7, _) => rare(&c, Axrom, made)?,
         (9, _) => on(Banked::new(&c, Mmc2::NEW)?, made),
         (10, _) => on(Banked::new(&c, Mmc2::MMC4)?, made),
         (13, _) => {
@@ -1421,7 +1416,7 @@ pub fn load_in(
             rare(&c, board, made)?
         }
         (143, _) => rare(&c, Tca01, made)?,
-        (155, _) => on(Banked::new(&c, Mmc1::MMC1A)?, made),
+        (155, _) => rare(&c, Mmc1::MMC1A, made)?,
         (156, _) => rare(&c, Daou::NEW, made)?,
         (158, _) => on(Banked::new(&c, Rambo1::M158)?, made),
         (163, 0) => on(Banked::new(&c, Fc001::NEW)?, made),
@@ -1480,7 +1475,7 @@ pub fn load_in(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{cpu::CYCLE, ppu::VBLANK_END};
+    use crate::{board::Abroad, cpu::CYCLE, ppu::VBLANK_END};
 
     /// A game of 32 KiB that starts at `$8000`, and whose NMI is at `$9000`.
     fn console(program: &[u8]) -> Console<Nrom> {
@@ -1508,14 +1503,14 @@ mod tests {
             m.ppu.begin_frame(w);
             m.ppu.run_to(w, &mut m.board, VBLANK_END + (7 * LINE + 290) * ppu::DOT);
             w.now = VBLANK_END + (8 * LINE + 200) * ppu::DOT;
-            let owes = m.ppu.position::<Nrom>() + LINE * ppu::DOT / 2 < w.now;
+            let owes = m.ppu.position() + LINE * ppu::DOT / 2 < w.now;
             assert!(owes && m.status_is_still(w), "the status cannot change here");
             if catch_up {
                 m.ppu.run_to(w, &mut m.board, w.now + 2 * ppu::DOT);
             }
             let status = m.read(w, 0x2002);
             w.now = VBLANK_END + (8 * LINE + dot) * ppu::DOT;
-            (status, m.read(w, 0x2004), m.read(w, 0x2000), m.ppu.position::<Nrom>())
+            (status, m.read(w, 0x2004), m.read(w, 0x2000), m.ppu.position())
         };
         for dot in 250..330 {
             assert_eq!(read(false, dot), read(true, dot), "dot {dot}");
@@ -1692,7 +1687,7 @@ mod tests {
             machine.run(&mut cpu.wires);
             if cpu.wires.now != before {
                 assert!(cpu.wires.now >= before + 3 * CYCLE);
-                let seen = machine.ppu.position::<Banked<Mmc3>>();
+                let seen = machine.ppu.position();
                 assert!((before..before + CYCLE).contains(&seen), "{seen} is not {before}");
                 return;
             }

@@ -331,7 +331,7 @@ impl Cpu {
     pub fn boot<T: Bus>(&mut self, bus: &mut T, frame_counter: u8) {
         self.wires.pc = self.read16(bus, RESET_VECTOR);
         bus.write(&mut self.wires, 0x4017, frame_counter);
-        self.wires.now = 9 * T::CYCLE;
+        self.wires.now = 9 * self.wires.cycle;
     }
 
     /// Whether an instruction has stopped the processor, until a reset.
@@ -452,7 +452,7 @@ impl Cpu {
         self.push16(self.wires.pc);
         self.push(self.flags());
         self.wires.masked = true;
-        self.wires.now += 7 * T::CYCLE;
+        self.wires.now += 7 * self.wires.cycle;
         let vector = if nmi { NMI_VECTOR } else { self.irq_vector(bus) };
         self.wires.pc = self.read16(bus, vector);
         bus.run(&mut self.wires);
@@ -465,7 +465,7 @@ impl Cpu {
         }
         let w = &mut self.wires;
         if w.nmi_at != NEVER {
-            if w.nmi_at + 2 * T::CYCLE <= w.now {
+            if w.nmi_at + 2 * w.cycle <= w.now {
                 w.nmi_at = NEVER;
                 return NMI_VECTOR;
             }
@@ -492,8 +492,8 @@ impl Cpu {
     // Accesses. They take addresses as `u32` so that indexing can go past the end and wrap.
 
     #[inline(always)]
-    fn tick<T: Bus>(&mut self, cycles: Clock) {
-        self.wires.now += cycles * T::CYCLE;
+    fn tick(&mut self, cycles: Clock) {
+        self.wires.now += cycles * self.wires.cycle;
     }
 
     #[inline(always)]
@@ -550,9 +550,9 @@ impl Cpu {
     /// Reads an operand of two bytes. Each has its own cycle, so that DMA can land on either.
     #[inline(always)]
     fn fetch16<T: Bus>(&mut self, bus: &mut T) -> u32 {
-        self.tick::<T>(1);
+        self.tick(1);
         let low = self.fetch(bus);
-        self.tick::<T>(1);
+        self.tick(1);
         let high = self.fetch(bus);
         u32::from(u16::from_le_bytes([low, high]))
     }
@@ -591,57 +591,57 @@ impl Cpu {
 
     #[inline(always)]
     fn implied<T: Bus>(&mut self, bus: &mut T) {
-        self.tick::<T>(1);
+        self.tick(1);
         self.read(bus, u32::from(self.wires.pc));
-        self.tick::<T>(1);
+        self.tick(1);
     }
 
     #[inline(always)]
     fn imm<T: Bus>(&mut self, bus: &mut T) -> u8 {
         let data = self.fetch(bus);
-        self.tick::<T>(2);
+        self.tick(2);
         data
     }
 
     #[inline(always)]
     fn zp_r<T: Bus>(&mut self, bus: &mut T) -> u8 {
         let address = self.fetch(bus);
-        self.tick::<T>(3);
+        self.tick(3);
         self.read_zero(address)
     }
 
     #[inline(always)]
     fn zp_w<T: Bus>(&mut self, bus: &mut T) -> u8 {
         let address = self.fetch(bus);
-        self.tick::<T>(3);
+        self.tick(3);
         address
     }
 
     #[inline(always)]
     fn zp_rw<T: Bus>(&mut self, bus: &mut T) -> (u8, u8) {
         let address = self.fetch(bus);
-        self.tick::<T>(5);
+        self.tick(5);
         (address, self.read_zero(address))
     }
 
     #[inline(always)]
     fn zpi_r<T: Bus>(&mut self, bus: &mut T, index: u8) -> u8 {
         let address = self.fetch(bus).wrapping_add(index);
-        self.tick::<T>(4);
+        self.tick(4);
         self.read_zero(address)
     }
 
     #[inline(always)]
     fn zpi_w<T: Bus>(&mut self, bus: &mut T, index: u8) -> u8 {
         let address = self.fetch(bus).wrapping_add(index);
-        self.tick::<T>(4);
+        self.tick(4);
         address
     }
 
     #[inline(always)]
     fn zpi_rw<T: Bus>(&mut self, bus: &mut T, index: u8) -> (u8, u8) {
         let address = self.fetch(bus).wrapping_add(index);
-        self.tick::<T>(6);
+        self.tick(6);
         (address, self.read_zero(address))
     }
 
@@ -654,7 +654,7 @@ impl Cpu {
     #[inline(always)]
     fn abs_w<T: Bus>(&mut self, bus: &mut T) -> u32 {
         let address = self.fetch16(bus);
-        self.tick::<T>(1);
+        self.tick(1);
         address
     }
 
@@ -667,7 +667,7 @@ impl Cpu {
     #[inline(always)]
     fn timed_read<T: Bus>(&mut self, bus: &mut T, address: u32) -> u8 {
         let data = self.read(bus, address);
-        self.tick::<T>(1);
+        self.tick(1);
         data
     }
 
@@ -691,13 +691,13 @@ impl Cpu {
     #[inline(always)]
     fn abi_r<T: Bus>(&mut self, bus: &mut T, index: u8) -> u8 {
         let (address, carry) = self.indexed(bus, index);
-        self.tick::<T>(3);
+        self.tick(3);
         if carry != 0 {
             self.timed_read(bus, address - carry);
         }
         let data = self.read(bus, address);
         self.wires.pc = self.wires.pc.wrapping_add(2);
-        self.tick::<T>(1);
+        self.tick(1);
         data
     }
 
@@ -706,7 +706,7 @@ impl Cpu {
         let (address, carry) = self.indexed(bus, index);
         self.read(bus, address - carry);
         self.wires.pc = self.wires.pc.wrapping_add(2);
-        self.tick::<T>(4);
+        self.tick(4);
         address
     }
 
@@ -716,7 +716,7 @@ impl Cpu {
     fn abi_rw<T: Bus>(&mut self, bus: &mut T, index: u8) -> (u32, u8) {
         let (address, carry) = self.indexed(bus, index);
         self.wires.pc = self.wires.pc.wrapping_add(2);
-        self.tick::<T>(3);
+        self.tick(3);
         self.timed_read(bus, address - carry);
         self.read_write_back(bus, address)
     }
@@ -724,7 +724,7 @@ impl Cpu {
     #[inline(always)]
     fn izx_w<T: Bus>(&mut self, bus: &mut T) -> u32 {
         let pointer = self.fetch(bus).wrapping_add(self.x);
-        self.tick::<T>(5);
+        self.tick(5);
         self.read_zero16(pointer)
     }
 
@@ -743,7 +743,7 @@ impl Cpu {
     #[inline(always)]
     fn izy<T: Bus>(&mut self, bus: &mut T, cycles: Clock) -> (u32, u32) {
         let pointer = self.fetch(bus);
-        self.tick::<T>(cycles);
+        self.tick(cycles);
         let base = self.read_zero16(pointer);
         let address = base + u32::from(self.y);
         (address, ((base & 0xff) + u32::from(self.y)) & 0x100)
@@ -774,7 +774,7 @@ impl Cpu {
     #[inline(always)]
     fn store<T: Bus>(&mut self, bus: &mut T, address: u32, data: u8) {
         self.write(bus, address, data);
-        self.tick::<T>(1);
+        self.tick(1);
     }
 
     #[inline(always)]
@@ -971,7 +971,7 @@ impl Cpu {
     fn branch<T: Bus>(&mut self, bus: &mut T, taken: bool) {
         if !taken {
             self.wires.pc = self.wires.pc.wrapping_add(1);
-            self.tick::<T>(2);
+            self.tick(2);
             return;
         }
         let offset = self.read(bus, u32::from(self.wires.pc)) as i8;
@@ -980,16 +980,16 @@ impl Cpu {
         self.wires.pc = target;
         // The low byte is ready a cycle before the high one, and reads go out in between.
         let unfixed = u32::from(next & 0xff00 | target & 0x00ff);
-        self.tick::<T>(2);
+        self.tick(2);
         self.read(bus, unfixed);
         if (next ^ target) & 0x100 != 0 {
-            self.tick::<T>(1);
+            self.tick(1);
             self.read(bus, unfixed);
         } else {
             // Within a page it looks for interrupts before its second cycle only.
-            self.wires.polled_at = self.wires.began + 2 * T::CYCLE;
+            self.wires.polled_at = self.wires.began + 2 * self.wires.cycle;
         }
-        self.tick::<T>(1);
+        self.tick(1);
         if offset < 0 {
             self.went_back::<T>();
         }
@@ -1050,7 +1050,7 @@ impl Cpu {
     fn plp<T: Bus>(&mut self, bus: &mut T) {
         self.wires.stir();
         self.implied(bus);
-        self.tick::<T>(2);
+        self.tick(2);
         let before = self.wires.masked;
         let p = self.pull();
         self.set_flags(p);
@@ -1067,7 +1067,7 @@ impl Cpu {
     fn rti<T: Bus>(&mut self, bus: &mut T) {
         self.wires.stir();
         self.implied(bus);
-        self.tick::<T>(4);
+        self.tick(4);
         let p = self.pull();
         self.wires.pc = self.pull16();
         self.set_flags(p);
@@ -1081,27 +1081,27 @@ impl Cpu {
 
     fn rts<T: Bus>(&mut self, bus: &mut T) {
         self.implied(bus);
-        self.tick::<T>(1);
+        self.tick(1);
         self.wires.pc = self.pull16();
-        self.tick::<T>(2);
+        self.tick(2);
         self.read(bus, u32::from(self.wires.pc));
         self.wires.pc = self.wires.pc.wrapping_add(1);
-        self.tick::<T>(1);
+        self.tick(1);
     }
 
     /// The high byte is read after the pushes, which can have changed it.
     fn jsr<T: Bus>(&mut self, bus: &mut T) {
-        self.tick::<T>(1);
+        self.tick(1);
         let low = self.fetch(bus);
-        self.tick::<T>(2);
+        self.tick(2);
         let [pc_low, pc_high] = self.wires.pc.to_le_bytes();
         self.push(pc_high);
-        self.tick::<T>(1);
+        self.tick(1);
         self.push(pc_low);
-        self.tick::<T>(1);
+        self.tick(1);
         let high = self.read(bus, u32::from(self.wires.pc));
         self.wires.pc = u16::from_le_bytes([low, high]);
-        self.tick::<T>(1);
+        self.tick(1);
     }
 
     /// The pointer's high byte comes from the same page as its low byte.
@@ -1110,17 +1110,17 @@ impl Cpu {
         let low = self.read(bus, u32::from(pointer));
         let high = self.read(bus, u32::from(pointer & 0xff00 | pointer.wrapping_add(1) & 0xff));
         self.wires.pc = u16::from_le_bytes([low, high]);
-        self.tick::<T>(5);
+        self.tick(5);
     }
 
     fn brk<T: Bus>(&mut self, bus: &mut T) {
-        self.tick::<T>(1);
+        self.tick(1);
         self.read(bus, u32::from(self.wires.pc));
         self.push16(self.wires.pc.wrapping_add(1));
         self.push(self.flags() | B);
         self.wires.masked = true;
         self.wires.irq_at = NEVER;
-        self.tick::<T>(6);
+        self.tick(6);
         let vector = self.irq_vector(bus);
         self.wires.pc = self.read16(bus, vector);
     }
@@ -1298,7 +1298,7 @@ impl Cpu {
             0x4c => {
                 let from = self.wires.pc.wrapping_sub(1);
                 self.wires.pc = self.read16(bus, u32::from(self.wires.pc));
-                self.tick::<T>(3);
+                self.tick(3);
                 if self.wires.pc <= from {
                     self.went_back::<T>();
                 }
@@ -1346,15 +1346,15 @@ impl Cpu {
             0x11 => read!(ora, izy_r),
 
             0x48 => implied!({
-                self.tick::<T>(1);
+                self.tick(1);
                 self.push(self.a);
             }),
             0x08 => implied!({
-                self.tick::<T>(1);
+                self.tick(1);
                 self.push(self.flags() | B);
             }),
             0x68 => implied!({
-                self.tick::<T>(2);
+                self.tick(2);
                 let data = self.pull();
                 self.lda(data);
             }),
@@ -1474,7 +1474,7 @@ impl Cpu {
             }
             0x93 => {
                 let pointer = self.fetch(bus);
-                self.tick::<T>(4);
+                self.tick(4);
                 let base = self.read_zero16(pointer);
                 self.store_high(bus, base, self.y, self.a & self.x);
             }

@@ -325,11 +325,11 @@ fn the_status_never_changes_before_the_ppu_says_that_it_can() {
         while at < frame - 20 * DOT {
             at += (1 + next() as Clock % 60) * DOT;
             t.run_to(at.min(frame - 20 * DOT));
-            let now = t.ppu.position::<Plain<true>>();
+            let now = t.ppu.position();
             if now <= expected.1 {
                 assert_eq!(t.ppu.status, expected.0, "at {now}, before {}", expected.1);
             }
-            let until = t.ppu.find_still::<Plain<true>>(frame);
+            let until = t.ppu.find_still(frame);
             waits += u32::from(until > now + LINE * DOT);
             if now >= expected.1 || until > expected.1 {
                 expected = (t.ppu.status, until);
@@ -355,9 +355,9 @@ fn line_12_never_rises_more_often_than_the_ppu_says_that_it_can() {
         let mut at = VBLANK_END;
         while at < frame - 20 * DOT {
             at += (1 + next() as Clock % 900) * DOT;
-            let now = t.ppu.position::<Plain<true>>();
+            let now = t.ppu.position();
             for rises in [1, 2, 3, 7, 30, 100] {
-                let until = t.ppu.quiet_until::<Plain<true>>(rises);
+                let until = t.ppu.quiet_until(rises);
                 waits += u32::from(until > now + LINE * DOT && until != NEVER);
                 said.push((t.board.rises.len(), rises as usize, until));
             }
