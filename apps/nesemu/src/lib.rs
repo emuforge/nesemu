@@ -96,6 +96,7 @@ const PALETTE_SETTING: Setting = Setting {
     at_reset: false,
     on_controls: false,
     excludes: "",
+    per_game: false,
 };
 
 const OWN: [Setting; 4] = [
@@ -109,6 +110,7 @@ const OWN: [Setting; 4] = [
         at_reset: true,
         on_controls: false,
         excludes: "",
+        per_game: false,
     },
     Setting {
         name: "controllers",
@@ -127,6 +129,7 @@ const OWN: [Setting; 4] = [
         at_reset: false,
         on_controls: false,
         excludes: "",
+        per_game: false,
     },
     Setting {
         name: "dots",
@@ -137,6 +140,7 @@ const OWN: [Setting; 4] = [
         at_reset: false,
         on_controls: false,
         excludes: "",
+        per_game: false,
     },
     Setting {
         name: "disk_side",
@@ -152,6 +156,7 @@ const OWN: [Setting; 4] = [
         at_reset: false,
         on_controls: false,
         excludes: "",
+        per_game: false,
     },
 ];
 

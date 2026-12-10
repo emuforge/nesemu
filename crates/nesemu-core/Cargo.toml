@@ -22,6 +22,6 @@ shadow = []
 firmware = []
 
 [dependencies]
-forge-opll-patches = { git = "https://github.com/emuforge/forge", rev = "415f790317242a59a96d071133e997e076480155" }
-forge-state = { git = "https://github.com/emuforge/forge", rev = "415f790317242a59a96d071133e997e076480155" }
-forge-ym2413 = { git = "https://github.com/emuforge/forge", rev = "415f790317242a59a96d071133e997e076480155" }
+forge-opll-patches = { git = "https://github.com/emuforge/forge", rev = "ca0ec15e445630831553348672151e1bf5bb01ea" }
+forge-state = { git = "https://github.com/emuforge/forge", rev = "ca0ec15e445630831553348672151e1bf5bb01ea" }
+forge-ym2413 = { git = "https://github.com/emuforge/forge", rev = "ca0ec15e445630831553348672151e1bf5bb01ea" }

@@ -21,5 +21,5 @@ firmware = ["dep:forge-firmware", "nesemu-core/firmware"]
 
 [dependencies]
 nesemu-core = { path = "../../crates/nesemu-core" }
-forge-app = { git = "https://github.com/emuforge/forge", rev = "415f790317242a59a96d071133e997e076480155" }
-forge-firmware = { git = "https://github.com/emuforge/forge", rev = "415f790317242a59a96d071133e997e076480155", optional = true }
+forge-app = { git = "https://github.com/emuforge/forge", rev = "ca0ec15e445630831553348672151e1bf5bb01ea" }
+forge-firmware = { git = "https://github.com/emuforge/forge", rev = "ca0ec15e445630831553348672151e1bf5bb01ea", optional = true }
