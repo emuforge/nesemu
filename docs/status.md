@@ -21,7 +21,10 @@ next.
   works as in xbemu. The menu can choose NTSC, PAL or Dendy.
   It was run on Linux with Wayland and with X11, and on macOS 27 with Metal (an Apple M2, and the
   Intel build under Rosetta), where a person played with an Xbox controller. Gamepads were not
-  tried in the menu. Older versions of macOS than 27 were not run.
+  tried in the menu. Older versions of macOS than 27 were not run. The Windows x86-64 build and
+  libretro core were verified on Windows 11 (tests, CLI, `--core`, `forge-libretro-check`, and a
+  clean Windows 11 install without Visual C++ redistributables); interactive hardware GPU and
+  gamepad testing on Windows has not been run yet.
 - **Savestates** are checked on games, and
   [older ones are still read](savestates.md). A state has the game's save in it too.
 - **The reset button** is in the core (`Nes::reset`), and memory stays. The app's
@@ -44,7 +47,7 @@ for this: an agent looked at their pictures.
 | A list of wrong headers | [a few games](hw/files.md#when-the-header-is-wrong) |
 | Mapper 185 without a submapper | files in the old format |
 | UNIF and headerless cartridge files | all of them |
-| Rewind, and published builds for Windows, ARM Linux or musl | |
+| Rewind, and published builds for ARM Linux or musl | |
 
 **Some differences from the base are not explained,** and some things that the
 hardware does are not known. Both are with
