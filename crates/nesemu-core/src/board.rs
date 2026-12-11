@@ -128,6 +128,8 @@ pub trait Board: Clone + Send + 'static {
     }
     /// Adds the cartridge's own sound to this frame's samples, which end now.
     fn add_sound(&mut self, _now: Clock, _samples: &mut [i16]) {}
+    /// Caps expansion-chip audio synthesis to the real-time frame boundary during CPU overclock.
+    fn set_sound_limit(&mut self, _limit: Clock) {}
     /// Starts counting from the next frame.
     #[inline(always)]
     fn end_frame(&mut self, _frame: Clock) {}
@@ -566,6 +568,9 @@ impl<B: Board, const DENDY: bool> Board for Abroad<B, DENDY> {
     }
     fn add_sound(&mut self, now: Clock, samples: &mut [i16]) {
         self.0.add_sound(now, samples);
+    }
+    fn set_sound_limit(&mut self, limit: Clock) {
+        self.0.set_sound_limit(limit);
     }
     fn end_frame(&mut self, frame: Clock) {
         self.0.end_frame(frame);

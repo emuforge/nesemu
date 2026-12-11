@@ -835,6 +835,10 @@ impl Board for Fds {
         self.audio.add_sound(now, samples);
     }
 
+    fn set_sound_limit(&mut self, limit: Clock) {
+        self.audio.set_sound_limit(limit);
+    }
+
     fn end_frame(&mut self, frame: Clock) {
         self.last_clock = self.last_clock.saturating_sub(frame);
         self.audio.end_frame(frame);

@@ -129,6 +129,9 @@ pub struct Sound {
     blocker: Blocker,
     /// This frame's samples so far.
     samples: Vec<i64>,
+    /// Master-clock cap for audio synthesis in a frame (`Clock::MAX` on stock hardware, or
+    /// `region.frame()` when CPU scanline overclocking is active). Not saved.
+    pub limit: Clock,
 }
 
 impl Sound {
@@ -145,13 +148,16 @@ impl Sound {
             quarter_at: 0,
             blocker: Blocker::default(),
             samples: Vec::new(),
+            limit: Clock::MAX,
         }
     }
 
     /// Silence, where the console's sound is. It is for a reset, and for a state from before
     /// there was sound.
     pub fn restart(&mut self, played: Played) {
+        let limit = self.limit;
         *self = Self::new(self.region);
+        self.limit = limit;
         self.at = i64::from(played.at) * self.timing.units;
         self.done = played.done;
         self.quarter_at = self.at;
@@ -190,6 +196,7 @@ impl Sound {
 
     /// Plays up to this moment. A sample that ends when the envelopes go on is made before that.
     fn run_to(&mut self, now: Clock) {
+        let now = now.min(self.limit);
         let to = i64::from(now) * self.timing.units;
         while self.at < to {
             if self.quarter_at <= self.at {
@@ -224,9 +231,10 @@ impl Sound {
 
     /// Starts counting from the next frame.
     pub fn end_frame(&mut self, frame: Clock) {
-        let frame = i64::from(frame) * self.timing.units;
-        self.at -= frame;
-        self.quarter_at -= frame;
+        let audio_frame = frame.min(self.limit);
+        let frame = i64::from(audio_frame) * self.timing.units;
+        self.at = (self.at - frame).max(0);
+        self.quarter_at = (self.quarter_at - frame).max(0);
     }
 }
 

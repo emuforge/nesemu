@@ -306,6 +306,8 @@ pub trait Mapper: Clone + Send + 'static {
     }
     /// See [`Board::add_sound`].
     fn add_sound(&mut self, _now: Clock, _samples: &mut [i16]) {}
+    /// See [`Board::set_sound_limit`].
+    fn set_sound_limit(&mut self, _limit: Clock) {}
     /// See [`Board::count_cycles`].
     fn count_cycles(&mut self, _wires: &mut Wires) {}
     /// See [`Board::interrupts_from`].
@@ -445,6 +447,9 @@ impl<M: Mapper> Board for Banked<M> {
     }
     fn add_sound(&mut self, now: Clock, samples: &mut [i16]) {
         self.mapper.add_sound(now, samples);
+    }
+    fn set_sound_limit(&mut self, limit: Clock) {
+        self.mapper.set_sound_limit(limit);
     }
     fn count_cycles(&mut self, wires: &mut Wires) {
         self.mapper.count_cycles(wires);

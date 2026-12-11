@@ -21,6 +21,7 @@ trait Any: Send {
     fn before_write_low(&self, address: u16) -> Option<Clock>;
     fn write_low(&mut self, memory: &mut Memory, wires: &mut Wires, address: u16, data: u8);
     fn add_sound(&mut self, now: Clock, samples: &mut [i16]);
+    fn set_sound_limit(&mut self, limit: Clock);
     fn count_cycles(&mut self, wires: &mut Wires);
     fn interrupts_from(&self, cycle: Clock) -> Clock;
     fn end_frame(&mut self, frame: Clock);
@@ -54,6 +55,9 @@ impl<M: Mapper> Any for M {
     }
     fn add_sound(&mut self, now: Clock, samples: &mut [i16]) {
         Mapper::add_sound(self, now, samples);
+    }
+    fn set_sound_limit(&mut self, limit: Clock) {
+        Mapper::set_sound_limit(self, limit);
     }
     fn count_cycles(&mut self, wires: &mut Wires) {
         Mapper::count_cycles(self, wires);
@@ -125,6 +129,9 @@ impl<const COUNTS: bool> Mapper for Shared<COUNTS> {
     }
     fn add_sound(&mut self, now: Clock, samples: &mut [i16]) {
         (*self.0).add_sound(now, samples);
+    }
+    fn set_sound_limit(&mut self, limit: Clock) {
+        (*self.0).set_sound_limit(limit);
     }
     #[inline(always)]
     fn count_cycles(&mut self, wires: &mut Wires) {

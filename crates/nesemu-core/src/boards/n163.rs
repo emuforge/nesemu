@@ -297,6 +297,9 @@ impl Board for N163 {
         self.waves.run_to(now);
         self.waves.player.add_to(samples);
     }
+    fn set_sound_limit(&mut self, limit: Clock) {
+        self.waves.player.limit = limit;
+    }
     fn end_frame(&mut self, frame: Clock) {
         self.cycles.end_frame(frame);
         self.waves.player.end_frame(frame);

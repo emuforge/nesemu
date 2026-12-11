@@ -578,6 +578,9 @@ impl Board for Mmc5 {
     fn add_sound(&mut self, now: Clock, samples: &mut [i16]) {
         self.sound.add_to(now, samples);
     }
+    fn set_sound_limit(&mut self, limit: Clock) {
+        self.sound.limit = limit;
+    }
     fn end_frame(&mut self, frame: Clock) {
         self.r.next = 0;
         self.r.phase = BLANK;

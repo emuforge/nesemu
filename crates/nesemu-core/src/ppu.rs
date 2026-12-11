@@ -357,6 +357,12 @@ pub struct Ppu {
     target: usize,
     /// Makes no picture, but all that a program can see.
     pub headless: bool,
+    /// Extra idle scanlines inserted before VBlank (`0` = stock hardware). Not saved.
+    pub extra_scanlines: u16,
+    /// When `true`, renders sprites beyond the hardware 8-per-scanline cap. Not saved.
+    pub no_sprite_limit: bool,
+    /// Additional sprite units beyond the hardware 8-sprite cap (empty when disabled).
+    extra_units: Vec<Unit>,
     region: Region,
     lines: Box<Lines>,
 }
@@ -422,6 +428,9 @@ impl Ppu {
             colors: [0; 32],
             target: 0,
             headless: false,
+            extra_scanlines: 0,
+            no_sprite_limit: false,
+            extra_units: Vec::new(),
             region,
             lines: Box::new(Lines {
                 frame: 2,
@@ -450,8 +459,20 @@ impl Ppu {
         self.odd = old.odd;
         self.picture = old.picture;
         self.headless = old.headless;
+        self.extra_scanlines = old.extra_scanlines;
+        self.no_sprite_limit = old.no_sprite_limit;
+        self.region = old.region;
         self.listens_at = NEVER;
         self.update_colors(self.mask);
+    }
+
+    /// Enables or disables rendering sprites beyond the hardware 8-per-scanline limit.
+    pub fn set_no_sprite_limit(&mut self, on: bool) {
+        if self.no_sprite_limit != on {
+            self.no_sprite_limit = on;
+            self.extra_units.clear();
+            self.forget_lines();
+        }
     }
 
     /// What a board can know of it.
@@ -501,9 +522,14 @@ impl Ppu {
         self.careful_until = 0;
         self.owed = 0;
         self.still_until = 0;
+        self.extra_units.clear();
         let boot = BOOT_FRAME * wires.dot;
-        let (at, frame) =
-            if self.dot == PRE { (region.vblank_end(), region.frame()) } else { (boot, boot) };
+        let extra = Clock::from(self.extra_scanlines) * LINE * wires.dot;
+        let (at, frame) = if self.dot == PRE {
+            (region.vblank_end(), region.frame() + extra)
+        } else {
+            (boot, boot)
+        };
         self.line_start = (at / wires.dot).wrapping_sub(self.dot);
         self.count = at;
         wires.set_frame(frame);
@@ -1017,6 +1043,25 @@ impl Ppu {
                 }
             }
         }
+        if !self.extra_units.is_empty() {
+            for unit in &mut self.extra_units {
+                if unit.counter != 0 {
+                    unit.counter -= 1;
+                    continue;
+                }
+                if unit.shift == 8 {
+                    continue;
+                }
+                let sprite = unit.pixels[usize::from(unit.shift & 7)] & self.sprite_mask;
+                unit.shift += 1;
+                if sprite != 0 && !taken {
+                    taken = true;
+                    if pixel & unit.behind == 0 {
+                        pixel = unit.palette + sprite;
+                    }
+                }
+            }
+        }
         self.put(self.colors[usize::from(pixel & 0x1f)]);
     }
 
@@ -1199,7 +1244,8 @@ impl Ppu {
         let table = u16::from(self.ctrl & ctrl::BACKGROUND_TABLE) << 8;
         // A line that is the same as in the frame before is there already.
         let mut keep = None;
-        if B::KEYED && !self.headless && self.target.is_multiple_of(WIDTH) {
+        if B::KEYED && !self.headless && !self.no_sprite_limit && self.target.is_multiple_of(WIDTH)
+        {
             match self.find_line(board, line[..16].try_into().expect("two tiles"), table) {
                 Some(hit) => {
                     skip = 29;
@@ -1355,6 +1401,26 @@ impl Ppu {
         let active = self.sprites.active.min(8);
         let mut over = [0u8; WIDTH + 8];
         let mut touched = 0u64;
+        // Extra sprites beyond the hardware 8-sprite cap have lower priority than the first 8.
+        if !self.extra_units.is_empty() {
+            for unit in self.extra_units.iter_mut().rev() {
+                let x = usize::from(unit.counter);
+                unit.counter = 0;
+                if unit.shift >= 8 {
+                    continue;
+                }
+                touched |= 3 << (x >> 3);
+                let flags = if unit.behind != 0 { BEHIND } else { 0 } | unit.palette;
+                let from = usize::from(unit.shift);
+                for (i, &pixel) in unit.pixels[from..].iter().enumerate() {
+                    let mask = if x + i < 8 { self.sprite_mask } else { self.sprite_show[0] };
+                    if pixel & mask != 0 {
+                        over[x + i] = flags + pixel;
+                    }
+                }
+                unit.shift += (8 - from).min(WIDTH - x) as u8;
+            }
+        }
         // The first unit that has a dot there wins, so it comes last here.
         for unit in self.sprites.units[..active].iter_mut().rev() {
             let x = usize::from(unit.counter);
@@ -1436,6 +1502,9 @@ impl Ppu {
             self.load_unit(slot, planes, sprite);
         }
         board.sprites_end(wires);
+        if self.no_sprite_limit {
+            self.load_extra_sprites(board);
+        }
         let units = &self.sprites.units;
         while let Some(last) = self.sprites.active.checked_sub(1)
             && units[last & 7].shift == 8
@@ -1534,6 +1603,7 @@ impl Ppu {
             VBLANK_1 => {
                 self.status = self.status & 0xff | self.status >> 1 & status::VBLANK;
                 self.sprites.active = 0;
+                self.extra_units.clear();
                 self.dot = VBLANK_2;
                 Next::Dot
             }
@@ -1567,8 +1637,9 @@ impl Ppu {
         if self.line == VBLANK {
             self.dot = VBLANK_0;
             // Nothing happens in the idle lines, so they are only passed.
-            self.line_start = self.line_start.wrapping_add(self.region.idle_lines() * LINE);
-            self.count = self.count.saturating_sub(self.region.idle_lines() * LINE);
+            let idle = self.region.idle_lines() + Clock::from(self.extra_scanlines);
+            self.line_start = self.line_start.wrapping_add(idle * LINE);
+            self.count = self.count.saturating_sub(idle * LINE);
             Next::Dot
         } else if self.line == 0 && self.odd {
             self.dot = 339;
@@ -1611,6 +1682,9 @@ impl Ppu {
                     board.see_ppu(self.view());
                 }
                 board.sprites_end(wires);
+                if self.no_sprite_limit {
+                    self.load_extra_sprites(board);
+                }
                 let units = &self.sprites.units;
                 while let Some(last) = self.sprites.active.checked_sub(1)
                     && units[last & 7].shift == 8
@@ -1650,7 +1724,8 @@ impl Ppu {
             }
             339 | 340 => {
                 self.reset_second();
-                wires.set_frame(FRAME - DOT);
+                let extra = Clock::from(self.extra_scanlines) * LINE * DOT;
+                wires.set_frame(FRAME + extra - DOT);
                 return Next::Line(LINE - 1);
             }
             _ => return self.step_pre_render(wires, board),
@@ -1719,6 +1794,50 @@ impl Ppu {
             }
         }
         self.draw::<false>();
+    }
+
+    /// Loads sprites 9..64 intersecting the current scanline when `no_sprite_limit` is enabled.
+    #[cold]
+    fn load_extra_sprites<B: Board>(&mut self, board: &mut B) {
+        self.extra_units.clear();
+        if self.sprites.used < 32 {
+            return;
+        }
+        let mut found = 0usize;
+        let line = self.sprite_line();
+        for i in 0..64usize {
+            let at = i * 4;
+            let y = self.oam[at];
+            if line.wrapping_sub(u32::from(y)) >= self.sprite_height {
+                continue;
+            }
+            found += 1;
+            if found <= 8 {
+                continue;
+            }
+            let sprite = [self.oam[at], self.oam[at + 1], self.oam[at + 2], self.oam[at + 3]];
+            let address = self.sprite_address(sprite) & 0x1fff;
+            let low = board.pattern(address);
+            let high = board.pattern(address | 8);
+            if low | high == 0 {
+                continue;
+            }
+            let [_, _, attributes, x] = sprite;
+            let mut pixels = [0u8; 8];
+            for (p, pixel) in pixels.iter_mut().enumerate() {
+                let bit = if attributes & 0x40 != 0 { p } else { 7 - p };
+                *pixel = low >> bit & 1 | (high >> bit & 1) << 1;
+            }
+            let behind = if attributes & 0x20 != 0 { 3 } else { 0 };
+            self.extra_units.push(Unit {
+                counter: x,
+                shift: 0,
+                behind,
+                zero: 0,
+                palette: 0x10 | (attributes & 3) << 2,
+                pixels,
+            });
+        }
     }
 
     /// Dots 258 to 319 of a line that is drawn: eight for each sprite of the next line.

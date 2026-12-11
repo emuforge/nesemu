@@ -143,6 +143,9 @@ pub struct Player {
     done: i64,
     /// This frame's samples so far.
     samples: Vec<i64>,
+    /// Master-clock cap for audio synthesis in a frame (`Clock::MAX` on stock hardware, or
+    /// `region.frame()` when CPU scanline overclocking is active). Not saved.
+    pub limit: Clock,
 }
 
 // All but the samples, which are the last frame's.
@@ -158,12 +161,14 @@ impl Player {
             at: 0,
             done: 0,
             samples: Vec::new(),
+            limit: Clock::MAX,
         }
     }
 
     /// Starts again where the console's sound is.
     pub fn restart(&mut self, played: Played) {
-        *self = Self { at: played.at, done: played.done, ..Self::new(self.region) };
+        *self =
+            Self { at: played.at, done: played.done, limit: self.limit, ..Self::new(self.region) };
     }
 
     /// The console's kind.
@@ -179,6 +184,7 @@ impl Player {
     /// Goes on to this moment, and says how many samples end until then. Each of them has to be
     /// given to [`Player::push`] before anything changes.
     pub fn due(&mut self, at: Clock) -> usize {
+        let at = at.min(self.limit);
         if at > self.at {
             self.done += i64::from(at - self.at) * self.timing.units;
             self.at = at;
@@ -547,6 +553,9 @@ pub struct Sound {
     bits: VecDeque<(Clock, u8)>,
     /// Plays nothing. Nothing that a program can see depends on it.
     pub muted: bool,
+    /// Master-clock cap for audio synthesis in a frame (`Clock::MAX` on stock hardware, or the
+    /// normal frame length when scanline overclocking is active so pitch and tempo stay at 100%).
+    pub limit: Clock,
 }
 
 /// How far the console's sound has played. A cartridge's has to be as far, so that both end each
@@ -591,13 +600,14 @@ impl Sound {
             changes: Vec::with_capacity(1024),
             bits: VecDeque::new(),
             muted: false,
+            limit: Clock::MAX,
         }
     }
 
     /// Presses the reset button. Only the register of the triangle's linear counter stays.
     pub fn reset(&mut self) {
         let control = self.triangle.control;
-        *self = Self { muted: self.muted, ..Self::new(self.region) };
+        *self = Self { muted: self.muted, limit: self.limit, ..Self::new(self.region) };
         self.triangle.control = control;
     }
 
@@ -689,18 +699,27 @@ impl Sound {
             self.at = at;
             return;
         }
-        for (pulse, on) in self.pulses.iter_mut().zip(on) {
-            pulse.active = on && pulse.valid && pulse.envelope.volume() != 0;
-        }
-        self.triangle.gate = on[2] && self.triangle.linear != 0;
-        self.noise.active = on[3] && self.noise.envelope.volume() != 0;
-        // A frame is shorter than this, and so many units are fewer than `u32` can have.
-        while self.at < at {
-            let to = at.min(self.at.saturating_add(1_000_000));
-            match self.region {
-                Region::Ntsc => self.play::<NTSC_SAMPLE>(to, delta),
-                Region::Pal | Region::Dendy => self.play::<PAL_SAMPLE>(to, delta),
+        let target = at.min(self.limit);
+        if target > self.at {
+            for (pulse, on) in self.pulses.iter_mut().zip(on) {
+                pulse.active = on && pulse.valid && pulse.envelope.volume() != 0;
             }
+            self.triangle.gate = on[2] && self.triangle.linear != 0;
+            self.noise.active = on[3] && self.noise.envelope.volume() != 0;
+            // A frame is shorter than this, and so many units are fewer than `u32` can have.
+            while self.at < target {
+                let to = target.min(self.at.saturating_add(1_000_000));
+                match self.region {
+                    Region::Ntsc => self.play::<NTSC_SAMPLE>(to, delta),
+                    Region::Pal | Region::Dendy => self.play::<PAL_SAMPLE>(to, delta),
+                }
+            }
+        }
+        if at > target {
+            while self.bits.front().is_some_and(|&(t, _)| t <= at) {
+                self.bits.pop_front();
+            }
+            self.at = at;
         }
     }
 

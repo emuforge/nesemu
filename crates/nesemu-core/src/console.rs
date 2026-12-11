@@ -920,7 +920,7 @@ impl<B: Board> Machine<B> {
             self.run_first_read(wires, load_at + 2 * self.region.cycle(), 0);
         }
         self.apu.run_to(wires.now);
-        self.board.add_sound(wires.now, self.apu.sound.samples_mut());
+        self.board.add_sound(wires.now.min(self.apu.sound.limit), self.apu.sound.samples_mut());
         self.apu.end_frame(frame);
         // The DMA above took cycles too, and time starts again from here.
         if B::COUNTS {
@@ -959,9 +959,13 @@ impl<B: Board> Console<B> {
 
     /// Turns the console on with this board, in this kind of console.
     pub fn new_in(board: B, region: Region, ram_fill: u8) -> Self {
+        Self::new_with_ram(board, region, [ram_fill; 0x800])
+    }
+
+    /// Turns the console on with this board, in this kind of console, with explicit initial RAM.
+    pub fn new_with_ram(board: B, region: Region, ram: [u8; 0x800]) -> Self {
         let mut machine = Machine::new(board, region);
-        let mut cpu =
-            Cpu::new(Box::new([ram_fill; 0x800]), region.frame(), [region.cycle(), region.dot()]);
+        let mut cpu = Cpu::new(Box::new(ram), region.frame(), [region.cycle(), region.dot()]);
         cpu.boot(&mut machine, 0);
         Self { cpu, machine }
     }
@@ -1014,7 +1018,7 @@ impl<B: Board> Console<B> {
             io.section(DENDY, 1, |_, _| {});
         }
         io.section(*b"CPU ", 1, |io, _| io.io(cpu));
-        if !ppu::is_frame(m.region, cpu.wires.frame) {
+        if m.ppu.extra_scanlines == 0 && !ppu::is_frame(m.region, cpu.wires.frame) {
             io.fail(ANOTHER_KIND);
         }
         io.section(*b"PPU ", 1, |io, _| io.io(&mut m.ppu));
@@ -1047,8 +1051,7 @@ impl<B: Board> Console<B> {
         &self.cpu.wires.ram
     }
 
-    /// Mutable access to the console's 2 KiB of RAM (used by `forge-firmware`).
-    #[cfg(feature = "firmware")]
+    /// Mutable access to the console's 2 KiB of RAM.
     pub fn ram_mut(&mut self) -> &mut [u8; 0x800] {
         &mut self.cpu.wires.ram
     }
@@ -1180,6 +1183,12 @@ pub trait Nes: Send {
     fn sound(&self) -> &[i16];
     /// See [`Console::ram`].
     fn ram(&self) -> &[u8; 0x800];
+    /// See [`Console::ram_mut`].
+    fn ram_mut(&mut self) -> &mut [u8; 0x800];
+    /// Sets extra idle scanlines inserted before VBlank (`0` = stock hardware).
+    fn set_extra_scanlines(&mut self, lines: u16);
+    /// Enables or disables rendering sprites beyond the hardware 8-per-scanline cap.
+    fn set_no_sprite_limit(&mut self, on: bool);
     /// The memory that the cartridge's battery keeps, if it has one.
     fn battery(&self) -> Option<&[u8]>;
     /// Puts back what the battery kept. It changes nothing when the size is not the same, and
@@ -1244,6 +1253,18 @@ impl<B: Board> Nes for Console<B> {
     }
     fn ram(&self) -> &[u8; 0x800] {
         Console::ram(self)
+    }
+    fn ram_mut(&mut self) -> &mut [u8; 0x800] {
+        Console::ram_mut(self)
+    }
+    fn set_extra_scanlines(&mut self, lines: u16) {
+        let limit = if lines > 0 { self.machine.region.frame() } else { Clock::MAX };
+        self.machine.ppu.extra_scanlines = lines;
+        self.machine.apu.sound.limit = limit;
+        self.machine.board.set_sound_limit(limit);
+    }
+    fn set_no_sprite_limit(&mut self, on: bool) {
+        self.machine.ppu.set_no_sprite_limit(on);
     }
     fn battery(&self) -> Option<&[u8]> {
         self.machine.board.battery()
@@ -1318,13 +1339,25 @@ pub fn load_in(
     ram_fill: u8,
     region: Option<Region>,
 ) -> Result<Box<dyn Nes>, LoadError> {
-    fn on<B: Board>(board: B, (region, ram_fill): (Region, u8)) -> Box<dyn Nes> {
-        Box::new(Console::new_in(board, region, ram_fill))
+    load_with_ram(file, [ram_fill; 0x800], region)
+}
+
+/// Turns the console on with a game, explicit initial 2 KiB RAM contents, and an optional region.
+///
+/// # Errors
+/// Why the game cannot be used.
+pub fn load_with_ram(
+    file: &[u8],
+    ram: [u8; 0x800],
+    region: Option<Region>,
+) -> Result<Box<dyn Nes>, LoadError> {
+    fn on<B: Board>(board: B, (region, ram): (Region, [u8; 0x800])) -> Box<dyn Nes> {
+        Box::new(Console::new_with_ram(board, region, ram))
     }
     fn rare<M: Mapper>(
         c: &Cartridge,
         mapper: M,
-        made: (Region, u8),
+        made: (Region, [u8; 0x800]),
     ) -> Result<Box<dyn Nes>, LoadError> {
         Ok(if M::COUNTS {
             on(Banked::new(c, Shared::<true>::new(mapper))?, made)
@@ -1335,12 +1368,12 @@ pub fn load_in(
     if fds::disk::is_fds(file) {
         let region = region.unwrap_or(Region::Ntsc);
         let board = Fds::new(file, region)?;
-        return Ok(on(board, (region, ram_fill)));
+        return Ok(on(board, (region, ram)));
     }
     let mut c = Cartridge::read(file)?;
     c.region = region.unwrap_or(c.region);
     let controllers = Controllers::of(c.device);
-    let made = (c.region, ram_fill);
+    let made = (c.region, ram);
     let mut nes = match (c.mapper, c.submapper) {
         (0, _) if c.work != 0 => rare(&c, NromWork, made)?,
         (0, _) => on(Nrom::new(&c)?, made),

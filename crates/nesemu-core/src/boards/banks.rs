@@ -710,6 +710,9 @@ impl Mapper for Vrc7 {
         self.sound.run_to(now);
         self.sound.player.add_to(samples);
     }
+    fn set_sound_limit(&mut self, limit: Clock) {
+        self.sound.player.limit = limit;
+    }
     fn end_frame(&mut self, frame: Clock) {
         self.irq.end_frame(frame);
         self.sound.player.end_frame(frame);

@@ -168,6 +168,9 @@ impl Mapper for Fme7 {
     fn add_sound(&mut self, now: Clock, samples: &mut [i16]) {
         self.sound.add_to(now, samples);
     }
+    fn set_sound_limit(&mut self, limit: Clock) {
+        self.sound.set_sound_limit(limit);
+    }
     fn read(&mut self, memory: &mut Memory, _wires: &mut Wires, address: u16) -> Option<u8> {
         if address < 0x6000 {
             return None;

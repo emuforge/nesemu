@@ -340,6 +340,11 @@ impl FdsAudio {
         self.player.add_to(samples);
     }
 
+    /// Caps expansion audio synthesis to the real-time frame boundary during CPU overclock.
+    pub fn set_sound_limit(&mut self, limit: Clock) {
+        self.player.limit = limit;
+    }
+
     /// Re-bases sample timing for the next frame.
     pub fn end_frame(&mut self, frame: Clock) {
         self.player.end_frame(frame);

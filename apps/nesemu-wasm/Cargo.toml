@@ -17,5 +17,13 @@ name = "nesemu_wasm"
 crate-type = ["cdylib"]
 
 [dependencies]
-nesemu = { path = "../nesemu", default-features = false, features = ["palettes"] }
-forge-wasm = { git = "https://github.com/emuforge/forge", rev = "529420554e3878df9f7e3786d7948060efa1bc40" }
+nesemu = { path = "../nesemu", default-features = false, features = [
+    "palettes",
+    "overscan",
+    "ntsc",
+    "speed",
+    "audio_enhancements",
+    "hdnes",
+    "autofire",
+] }
+forge-wasm = { git = "https://github.com/emuforge/forge", rev = "aa763e82de217eb328910a21fc2ad2e3eea65808" }

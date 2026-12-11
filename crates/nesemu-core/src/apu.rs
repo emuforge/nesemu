@@ -199,7 +199,8 @@ impl Apu {
     /// Steps the frame counter up to this moment, without it.
     pub fn run_to(&mut self, at: Clock) {
         let at = at.max(self.sound.last_bit());
-        while self.step_at < at {
+        let step_limit = at.min(self.sound.limit);
+        while self.step_at < step_limit {
             self.play_to(self.step_at);
             self.step_channels(self.step & 1 != 0);
             self.step = (self.step + 1) & 3;
@@ -377,7 +378,8 @@ impl Apu {
         }
         at += self.timing.cycle;
         self.ctrl = data & (NO_FRAME_IRQ | FIVE_STEPS);
-        self.step_at = at + self.timing.steps[usize::from(data >> 7)][0] * self.timing.cycle;
+        let step_base = at.min(self.sound.limit);
+        self.step_at = step_base + self.timing.steps[usize::from(data >> 7)][0] * self.timing.cycle;
         self.step = 0;
         self.irq_repeat = 0;
         if data & NO_FRAME_IRQ != 0 {
@@ -460,10 +462,11 @@ impl Apu {
     /// Starts counting from the next frame. Everything that was due in this one is done.
     pub fn end_frame(&mut self, frame: Clock) {
         self.sound.end_frame(frame);
+        let apu_frame = frame.min(self.sound.limit);
         self.dmc_at -= frame;
-        self.step_at -= frame;
+        self.step_at = self.step_at.saturating_sub(apu_frame);
         if self.irq_at != NEVER {
-            self.irq_at -= frame;
+            self.irq_at = self.irq_at.saturating_sub(frame);
         }
         for at in [
             &mut self.irq_shown_until,
