@@ -1,0 +1,83 @@
+version = 1
+emulator = "nesemu"
+viewbox = [400, 260]
+
+[[control]]
+id = "up"
+label = "Up"
+group = "dpad"
+shape = "dpad_arm"
+x = 0.2400
+y = 0.4154
+r = 0.0350
+analog = false
+
+[[control]]
+id = "down"
+label = "Down"
+group = "dpad"
+shape = "dpad_arm"
+x = 0.2400
+y = 0.6000
+r = 0.0350
+analog = false
+
+[[control]]
+id = "left"
+label = "Left"
+group = "dpad"
+shape = "dpad_arm"
+x = 0.1800
+y = 0.5077
+r = 0.0350
+analog = false
+
+[[control]]
+id = "right"
+label = "Right"
+group = "dpad"
+shape = "dpad_arm"
+x = 0.3000
+y = 0.5077
+r = 0.0350
+analog = false
+
+[[control]]
+id = "select"
+label = "Select"
+group = "center"
+shape = "pill"
+x = 0.4400
+y = 0.5808
+r = 0.0400
+analog = false
+
+[[control]]
+id = "start"
+label = "Start"
+group = "center"
+shape = "pill"
+x = 0.5600
+y = 0.5808
+r = 0.0400
+analog = false
+
+[[control]]
+id = "b"
+label = "B"
+group = "face"
+shape = "circle"
+x = 0.7050
+y = 0.5615
+r = 0.0425
+analog = false
+
+[[control]]
+id = "a"
+label = "A"
+group = "face"
+shape = "circle"
+x = 0.8150
+y = 0.5615
+r = 0.0425
+analog = false
