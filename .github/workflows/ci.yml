@@ -9,7 +9,7 @@ permissions:
 jobs:
   emulator:
     uses: emuforge/forge/.github/workflows/emulator.yml@main
-  # The Linux packages, Android app, Wasm core, universal macOS app and Windows x86-64 release, published as a pre-release for each commit to main.
+  # The Linux (x86-64 and ARM64, glibc and musl) packages, Android app, Wasm core, universal macOS app and Windows x86-64 release, published as a pre-release for each commit to main.
   release:
     needs: emulator
     permissions:
@@ -18,6 +18,8 @@ jobs:
       attestations: write
     uses: emuforge/forge/.github/workflows/emulator-release.yml@main
     with:
+      linux_arm64: true
+      linux_musl: true
       macos: true
       windows: true
     # emuforge's key for the Android app, used only for a push to main.
