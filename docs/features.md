@@ -1,43 +1,54 @@
 # Features
 
-nesemu has the
-[base](https://github.com/emuforge/harness/blob/main/guides/commandments.md#the-base)
-that every emuforge core has, and emulates the Nintendo Entertainment System's hardware. **State** is
-*done*, *started*, *planned*, *to be surveyed*, or *not for this console* with the reason.
+nesemu implements the
+[base](https://github.com/emuforge/harness/blob/main/guides/commandments.md#the-base) shared by
+emuforge emulators alongside NES, Famicom, Famicom Disk System, and Dendy hardware emulation.
+**State** is *done*, *started*, *planned*, or *not for this console* with the reason.
 
 ## The base
 
 | Feature | State |
 |---|---|
-| One binary with standard wrapping: standalone, `--core`, C API and libretro | started: libretro, from forge, as a second library beside the program ([using it](using.md#in-a-libretro-front-end)) |
-| A game from its file on the command line, and the base's options | done |
-| The menu overlay, from forge: pause, savestates, controls, settings, reset and quit | done |
-| Window and fullscreen, aspect ratio, VSync, frame rate on screen, screenshots | done |
-| Sound and volume | done, with volume on the command line only |
-| Gamepads on every port, plugged in at any time, and the keyboard | done, for standard controllers |
-| Standard button mapping, with every control able to be mapped again | started: every button in the menu, with the app's own mapping |
-| The console's own saves | done, for battery memory |
-| Ten savestate slots for each game, with pictures, and starting from a state | done |
-| Settings kept between runs, and changed while a game runs | done |
-| Rewind and fast forward, from forge | started: fast forward, in the app |
-| What the base has for some consoles (3D picture options, widescreen, rumble, disc speed, CPU choice, host performance) | to be surveyed |
+| Standalone app, libretro core, `forge-c` v0.2 library, and WebAssembly core | started: standalone, libretro + `forge-c` (`apps/nesemu-libretro`), and zero-import Wasm (`apps/nesemu-wasm`) are done; unified single-binary wrapping is planned |
+| Game loading from command line and file picker (`.nes`, `.fds`, `.qd`, `.zip`) | done |
+| Shared `forge-app` menu overlay: pause, savestates, controls, settings, reset, quit | done |
+| Window, fullscreen, aspect ratio (`4:3`, `Square` with `1:1`/`8:7` dots, stretch), VSync, FPS display, screenshots | done |
+| Audio output and volume control | done |
+| Up to four hot-plugged gamepads and keyboard port 1 | done |
+| Standard button mapping, customizable in menu | done |
+| Console saves (battery-backed SRAM and FDS disk writes) | done |
+| Ten savestate slots per game with thumbnails, `--state` boot, and save-backup protection | done |
+| Settings persisted between runs and applied live where hardware allows | done ([Using nesemu](using.md#settings)) |
+| Fast forward and rewind | started: fast forward is done; rewind is planned |
+| 3D picture options, widescreen, rumble, CPU choice | not for this console: 2D fixed-resolution 8-bit hardware without native rumble or selectable CPU backends |
 
 ## The console's hardware
 
 | Hardware | State |
 |---|---|
-| The usual file formats, with and without added headers | planned |
-| Each region (NTSC, PAL and Dendy) | done: as the header says, or as the menu does |
-| Each cartridge type and special chip, or kind of disc, named here | to be surveyed |
-| Each controller and other device, named here | to be surveyed |
+| iNES and NES 2.0 cartridge images (`.nes`) and FDS images (`.fds`, `.qd`), plain or `.zip` | done |
+| UNIF and headerless cartridge images | planned |
+| Regions: NTSC, PAL, and Dendy (auto-detected or selectable) | done |
+| 6502 CPU (2A03 / 2A07) and 2C02 / 2C07 PPU | done |
+| 5-channel APU + VRC6, Sunsoft 5B, MMC5, Namco 163, FDS wavetable, and VRC7 FM (`forge-ym2413`) | done |
+| 136 cartridge mappers ([Cartridges by mapper](hw/mappers.md)) | done |
+| Famicom Disk System RAM Adapter, drive timing (Console / Fast), side switching, and clean-room 6502 FDS BIOS | done |
+| Two/four controllers (NES Four Score and Famicom adapter), Zapper light gun (with crosshair), Power Pad, paddle, Famicom Family Keyboard | done |
+| Configurable RAM power-on state (`All 0s`, `All 1s`, `Random`) | done |
+| Jaleco speech chips, Datach barcode reader, Karaoke Studio microphone, Famicom keyboard data recorder | planned |
 
 ## Extras
 
-Everything else is an
-[extra](https://github.com/emuforge/harness/blob/main/guides/commandments.md#extras):
-an optional crate that plugs in. The plug points that nesemu has are named here.
-Playing back movies to test the core is the lab's work.
+[Extras](https://github.com/emuforge/harness/blob/main/guides/commandments.md#extras) are optional
+crates outside `crates/nesemu-core` that plug in at the app layer. All seven extras below are
+enabled by default in published builds and can be omitted with `--no-default-features`:
 
-| Extra | What it does | How it plugs in |
+| Extra | Cargo feature | What it does |
 |---|---|---|
-| Palettes (`extras/palettes`) | the base's palettes by name, and the player's own `.pal` files ([using](using.md#palettes)) | the app's colours for the picture's 512 numbers, and its setting "Palette", a setting of files. It is in every build that is published; `--no-default-features` leaves it out ([development](development.md)) |
+| Palettes (`extras/palettes`) | `palettes` | Named palettes (Royaltea, CXA2025AS, Consumer, Canonical, Alternative, RGB, PAL, FirebrandX, Wii VC) and custom `.pal` files from `<data-dir>/palettes/` |
+| Overscan (`forge-extra-overscan`) | `overscan` | Overscan border cropping presets |
+| Video filter (`forge-extra-ntsc`) | `ntsc` | NTSC composite, S-Video, color bleed, RGB, and monochrome filters |
+| Speed (`forge-extra-speed`) | `speed` | Scanline CPU overclock (keeping audio at 100% pitch) and no-sprite-limit toggle |
+| Audio enhancements (app layer) | `audio_enhancements` | DMC pop reduction and pseudo-stereo post-processing |
+| HDNes packs (`extras/hdnes`) | `hdnes` | Mesen-style `hires.txt` HD replacement packs loaded via companion files |
+| Autofire (`forge-extra-autofire`) | `autofire` | Deterministic frame-counted rapid-fire |

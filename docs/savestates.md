@@ -1,51 +1,57 @@
 # Savestates
 
-A state has everything that can change. It does not have the cartridge's programs
-or patterns that cannot be written, what is plugged in, or what the player does.
+A nesemu savestate captures every mutable piece of console state. It omits read-only cartridge
+PRG/CHR ROM, controller configuration, and host presentation settings.
 
-## How a state is made
+## Format and sections
 
-It is a list of sections, each with a name, **a version of its own** and its
-length. `forge-state` writes and reads them with the same function, so what is saved
-and what is loaded cannot drift apart.
+States are serialized through `forge-state` as an ordered list of tagged, versioned,
+length-prefixed sections. Because `forge-state` uses one bidirectional `state` function for both
+saving and loading (`Nes::state` in `crates/nesemu-core/src/console.rs`), serialization and
+deserialization stay aligned.
 
-| Section | What is in it |
-|---|---|
-| `CPU ` | the processor, its memory, the time and the interrupt lines |
-| `PPU ` | the picture's registers and memories |
-| `APU ` | the sound unit, and what is being heard |
-| `MACH` | DMA, the PPU's own bus and the controllers. Version 2 added the third and the fourth controller, and version 1 is still read |
-| `CART` | the board, with its banks, counters and memories. **Its version is the board's own** (`Board::state_version`). MMC5's and FME-7's version 2 added their sound, and version 1 is still read, with silence |
+| Order | Section tag | Version | Owning module | Contents |
+|---|---|---|---|---|
+| 0 (Dendy only) | `DNDY` | `1` | `console.rs` | Marker section written only on Dendy consoles so PAL and Dendy states cannot cross-load |
+| 1 | `CPU ` | `1` | `cpu.rs` | 6502 registers, 2 KiB internal RAM, master clock/frame cycle counters, and pending NMI/IRQ/DMA lines |
+| 2 | `PPU ` | `1` | `ppu.rs` | PPU registers, internal latches, 2 KiB nametable RAM, OAM, palette RAM, scanline/dot state, and odd-frame flag |
+| 3 | `APU ` | `1` | `apu.rs` | Pulse/triangle/noise/DMC channels, frame counter, length/envelope/sweep counters, and resampler state |
+| 4 | `MACH` | `2` | `console.rs` | DMA state, PPU bus state, and controller ports (`version 2` adds ports 3 and 4; `version 1` is still read with ports 3 and 4 reset) |
+| 5 | `CART` | board-defined | `board.rs` / `boards/` / `fds/` | Active mapper or FDS RAM Adapter banks, counters, IRQ state, CHR-RAM, PRG-RAM/battery RAM, FDS disk state, and expansion audio. Uses `Board::state_version` (e.g. MMC5 and FME-7 `version 2` add expansion audio while still reading `version 1` as silent) |
 
-In the app, a file also names the emulator and the game, and has a sum that finds
-damage.
+In the standalone app, `forge-app` wraps the raw state bytes with an emulator/game header and
+integrity checksum so damaged or mismatched files are detected before loading.
 
-## What is refused
+## Atomic load and refusal rules
 
-A state is loaded into a copy of the console. **The copy takes its place only when
-all of it was right,** so one that is refused changes nothing. It is refused when:
+A state is loaded into a fresh working copy of the console and swapped in only when every section
+succeeds. A rejected load leaves the running game untouched. A state is refused when:
 
-- it is another game's, or its sum is wrong (in the app);
-- it ends too soon, or a section is not the one that should be there;
-- a value cannot be, such as a bank that is not in the cartridge;
-- it is from another kind of console. NTSC's frames have lengths that PAL's and
-  Dendy's do not, and each state has the length of its frame. PAL and Dendy have the
-  same ones, so only a Dendy's state starts with a section `DNDY`.
+- it belongs to a different game or fails the app-level checksum;
+- a section is truncated, missing, or out of order;
+- a decoded value is out of bounds for the loaded cartridge (such as an invalid bank index);
+- it came from a different region: NTSC frame lengths differ from PAL/Dendy (checked immediately
+  after reading `CPU ` when `extra_scanlines == 0`), and Dendy states carry the leading `DNDY`
+  section to distinguish them from PAL.
+
+Because battery/disk save RAM lives inside `CART`, the standalone app automatically backs up the
+player's on-disk save file (`<id>.before-state-<n>.sav`, keeping the last ten copies) whenever a
+loaded state differs from the current save.
 
 ## Changing what is saved
 
-**A state that somebody has must still load.** A test has a number for the layout of
-each board (`RECORDED` in `console.rs`), and fails when one changes. It also checks
-that a PAL console saves the same things, and that a Dendy does not.
+**Existing player savestates must remain readable.** A layout test (`RECORDED` in
+`crates/nesemu-core/src/console.rs`) records a structural hash for each board and verifies PAL and
+Dendy section shapes:
 
-1. When only a new board was added, add its number. No other number may change.
-2. When an old one changed and you did not mean it, undo that.
-3. When you did mean it, **give the section a new version and still read the old
-   one,** with a test that loads an old state. Only then record the new number.
-   What is new on one board goes in its `added_state`, so that no other board changes.
+1. Adding a new board adds a new entry to `RECORDED`; no existing entry may change.
+2. An accidental change to an existing layout fails the test and must be reverted.
+3. An intentional change bumps the section version (or `Board::state_version` + `added_state`),
+   continues reading all older versions, adds a backward-compatibility test, and only then updates
+   `RECORDED`.
 
-## Checking it on games
+## Verification
 
-`examples/states.rs` saves a game at two points, and loads each state into a console
-that was just turned on. Both consoles then have to agree after every frame, in
-memory, picture and sound. [Testing](testing.md) says how to run it.
+`examples/states.rs` saves a game at two points, reloads each state into a freshly booted console,
+and verifies that memory, picture, and sound agree on every subsequent frame. See
+[Development](development.md#checking-savestates) and [Testing](testing.md).

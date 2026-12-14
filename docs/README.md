@@ -1,24 +1,37 @@
 # nesemu
 
-A Nintendo Entertainment System, Famicom and Famicom Disk System emulator in Rust, part of
-[emuforge](https://emuforge.org). It is a port of Nestopia, which
-[ATTRIBUTION.md](../ATTRIBUTION.md) credits, with changes where the hardware is
-known to do something else, and its own [clean-room 6502 FDS BIOS](hw/fds-bios.md).
+A Nintendo Entertainment System, Famicom, Famicom Disk System, and Dendy emulator core written in
+safe Rust, part of [emuforge](https://emuforge.org). It is a port of Nestopia JG, which
+[Attribution](../ATTRIBUTION.md) credits, with hardware-driven fixes, clean-room VRC7 FM audio,
+and a built-in [clean-room 6502 FDS BIOS](hw/fds-bios.md).
 
-**To play,** start with [Using nesemu](using.md). [Status](status.md) says what works
-and what does not, and the
-[compatibility pages](https://emuforge.org/emulators/nesemu/compatibility/) say what
-each game did.
+These pages are built from the `docs/` folder of [the repository](https://github.com/emuforge/nesemu)
+at `main`. Per-game test results live in the
+[compatibility database](https://emuforge.org/emulators/nesemu/compatibility/), never in these pages.
 
-**To build it or work on it:**
+## Using and building
 
-- [Development](development.md): build, run and check it
-- [Testing](testing.md): what each test can show, and what it cannot
-- [Architecture](architecture.md): how the core keeps time, and how boards fit in
-- [Performance](performance.md): how it uses little of the CPU, and stays exact
-- [Adding a board](adding-a-board.md): from its documentation to its games
-- [Cartridges by mapper](hw/mappers.md): every board that is here, and what it lacks
-- [Famicom Disk System](hw/fds.md) and [Clean-room FDS BIOS](hw/fds-bios.md): disk hardware, wavetable sound, and how our clean-room 6502 BIOS was built and verified
+- **[Using nesemu](using.md)**: running games, controls, menu settings, extras, savestates, and libretro usage.
+- **[Status](status.md)**: implemented console subsystems, apps, commandments remaining, and known gaps.
+- **[Features](features.md)**: emuforge base features, NES/Famicom/FDS hardware coverage, and optional extras.
+- **[Development](development.md)**: building, `tools/check.sh`, `nesemu-dev`, libretro, WebAssembly, and local release builds.
+- **[Testing](testing.md)**: AccuracyCoin, movie playback, optimization verification, and what each test can show.
+- **[Releasing](releasing.md)**: CI workflows, published platform artifacts, and provenance attestation.
+- **[Releases](releases.md)**: versioned release notes and alpha baseline highlights.
 
-You need your own games. None are here, and no BIOS or other file of the
-console's maker is needed.
+## Design
+
+- **[Architecture](architecture.md)**: crates, timing model, scheduling, and how cartridge boards fit in.
+- **[Performance](performance.md)**: catch-up scheduling, scanline batching, wait-loop skipping, and equivalence verification.
+- **[Savestates](savestates.md)**: versioned `forge-state` sections, layout checks, and compatibility rules.
+- **[How it was made](how-it-was-made.md)**: owner decisions, agent work, build order, and verification caveats.
+- **[Adding a board](adding-a-board.md)**: porting and testing a cartridge mapper from documentation.
+
+## Hardware and formats
+
+- **[The hardware](hw/README.md)**: system map linking CPU, PPU, APU, regions, file formats,
+  Famicom Disk System hardware, clean-room FDS BIOS, input devices, all 136 mappers, and
+  differences from the base.
+
+nesemu is licensed under the GNU General Public License, version 3 or later. Full credits are in
+[Attribution](../ATTRIBUTION.md). No game or console ROM data is included.

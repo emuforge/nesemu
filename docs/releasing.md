@@ -1,52 +1,99 @@
 # Releasing
 
-## Each commit to `main`
+What the repository's workflows build, and where it ends up.
 
-A push to `main` runs forge's shared checks (`ci.yml`). When they pass, it publishes
-a pre-release for that commit, with these files:
+## Pre-releases and stable releases
 
-- a Linux x86-64 AppImage and `.tar.gz` (glibc 2.28 or newer), plus its libretro core and lab;
-- a universal macOS `.zip` (`nesemu.app`, Apple silicon and Intel, macOS 12 or later, signed ad hoc and not notarized);
-- an Android arm64 `.apk` and libretro core;
-- a WebAssembly core (`.zip`);
-- their checksums (`SHA256SUMS`).
+A push to `main` runs the checks and release builds (`ci.yml`), which delegate to
+`emuforge/forge`'s shared `emulator.yml` and `emulator-release.yml` workflows. When every job
+passes, it publishes a GitHub pre-release named by the commit's short hash (prefix
+`nesemu-<commit>`). Pushing a version tag (such as `0.1.0` or `v0.1.0`) publishes a stable
+release with clean filenames (prefix `nesemu`).
 
-There is no build for Windows, ARM Linux or musl yet. `nesemu --version` says which commit a build is
-from. A pre-release is never the latest release. Stable releases are not made yet.
+Its notes are the tag's message (extracted from [Releases](releases.md) by `./harness release`),
+or the commit's message for a pre-release, followed by the CI report. Published files (shown with
+`<prefix>` = `nesemu-<commit>` on `main` or `nesemu` on a stable tag):
 
-After CI, forge's report of the build is added to its release, and sent to the
-organization's Discord (`report.yml`).
+| File | What |
+|---|---|
+| `<prefix>-x86_64-linux-glibc.AppImage`, `.tar.gz` | standalone Linux x86-64 app (glibc 2.28+) |
+| `<prefix>-x86_64-linux-lab.tar.gz` | compatibility lab for Linux x86-64 (glibc 2.28+) |
+| `<prefix>-x86_64-linux-libretro.zip` | libretro and `forge-c` core (`nesemu_libretro.so` + `.info`) for Linux x86-64 glibc |
+| `<prefix>-aarch64-linux-glibc.AppImage`, `.tar.gz` | standalone Linux arm64 app (glibc 2.28+) |
+| `<prefix>-aarch64-linux-lab.tar.gz` | compatibility lab for Linux arm64 (glibc 2.28+) |
+| `<prefix>-aarch64-linux-libretro.zip` | libretro and `forge-c` core for Linux arm64 glibc |
+| `<prefix>-x86_64-linux-musl.AppImage`, `.tar.gz` | standalone Linux x86-64 app (musl / Alpine) |
+| `<prefix>-x86_64-linux-musl-lab.tar.gz` | compatibility lab for Linux x86-64 (musl) |
+| `<prefix>-x86_64-linux-musl-libretro.zip` | libretro and `forge-c` core for Linux x86-64 musl |
+| `<prefix>-aarch64-linux-musl.AppImage`, `.tar.gz` | standalone Linux arm64 app (musl / Alpine) |
+| `<prefix>-aarch64-linux-musl-lab.tar.gz` | compatibility lab for Linux arm64 (musl) |
+| `<prefix>-aarch64-linux-musl-libretro.zip` | libretro and `forge-c` core for Linux arm64 musl |
+| `<prefix>-universal-macos.zip` | universal macOS app (`nesemu.app`, Apple silicon and Intel, macOS 12+) |
+| `<prefix>-universal-macos-libretro.zip` | universal macOS libretro and `forge-c` core (`nesemu_libretro.dylib` + `.info`) |
+| `<prefix>-arm64-ios.ipa` | unsigned/ad-hoc iOS arm64 app for sideloading |
+| `<prefix>-arm64-ios-core.zip` | iOS arm64 core framework (`nesemu_core.framework`) |
+| `<prefix>-x86_64-windows.zip` | portable Windows x86-64 app (`nesemu.exe` with static MSVC CRT) |
+| `<prefix>-x86_64-windows-libretro.zip` | Windows x86-64 libretro and `forge-c` core (`nesemu_libretro.dll` + `.info`) |
+| `<prefix>-arm64-android.apk` | Android arm64 app |
+| `<prefix>-arm64-android-libretro.zip` | Android arm64 libretro and `forge-c` core (`nesemu_libretro_android.so` + `.info`) |
+| `<prefix>-wasm32.zip` | WebAssembly core (`nesemu.wasm`, `nesemu.json`, `emuforge-wasm.mjs`, `emuforge-wasm.d.ts`) |
+| `SHA256SUMS` | SHA-256 checksums of the published files above |
+| `ci-report.json` | per-job CI results and timings (added after publish; not in `SHA256SUMS`) |
 
-## A build on your machine
+Every published artifact carries a GitHub build provenance attestation:
 
+```sh
+gh attestation verify <file> --repo emuforge/nesemu
 ```
+
+`nesemu --version` prints the commit or release version a binary was built from.
+
+## Local release builds
+
+All release scripts live in a sibling `../forge/release/` checkout:
+
+```sh
+# Linux glibc (x86-64 or arm64 host; requires Docker or CONTAINER_ENGINE=podman)
 ../forge/release/build-linux.sh .
-../forge/release/check-linux.sh nesemu target/release-linux/dist LABEL
+../forge/release/check-linux.sh nesemu target/release-linux/dist "$(git rev-parse --short=7 HEAD)-local"
+
+# Linux musl / Alpine
+LIBC=musl ../forge/release/build-linux.sh .
+LIBC=musl ../forge/release/check-linux.sh nesemu target/release-linux-musl/dist "$(git rev-parse --short=7 HEAD)-local"
+
+# macOS (on a Mac with Xcode Command Line Tools and both Rust Apple targets)
+ARCHS="arm64 x86_64" ../forge/release/build-macos.sh .
+
+# iOS (on a Mac with aarch64-apple-ios installed)
+../forge/release/build-ios.sh .
+
+# Windows (on Windows with MSVC toolchain)
+../forge/release/build-windows.sh .
+
+# Android (with Android SDK/NDK and cargo-ndk)
+../forge/release/build-android.sh .
+
+# WebAssembly (with wasm32-unknown-unknown target and optional wasm-opt)
+../forge/release/build-wasm.sh .
 ```
 
-forge has to be beside this repository. It needs Docker, or Podman with
-`CONTAINER_ENGINE=podman`. The files are in `target/release-linux/dist`, and their
-label ends with `-local`.
+macOS packages are signed ad hoc and not notarized; allow the app once in System Settings >
+Privacy & Security or remove the quarantine attribute. iOS `.ipa` bundles are unsigned/ad-hoc for
+sideloading.
 
-On a Mac:
+## Workflows
 
-```
-../forge/release/build-macos.sh .                        # Apple silicon
-ARCHS="arm64 x86_64" ../forge/release/build-macos.sh .   # one app for Apple silicon and Intel
-```
-
-It needs Apple's command line tools and Rust's targets for the Macs it is for. The zip of
-`nesemu.app`, for macOS 12 and later, is in `target/release-macos/dist`, signed ad hoc and not
-notarized.
+| Workflow | Runs on | Does |
+|---|---|---|
+| `ci.yml` | pull requests, pushes to `main`, version tags | calls `emuforge/forge`'s `emulator.yml` (format, clippy, tests, docs check, cargo-deny) and `emulator-release.yml` (Linux x86-64/arm64 glibc + musl, universal macOS, iOS arm64, Windows x86-64, Android arm64, WebAssembly, and GitHub release publishing) |
+| `report.yml` | completion of `ci.yml` | calls `emuforge/forge`'s `build-report.yml`: attaches `ci-report.json`, posts a Discord build report, and triggers a site/hub refresh |
 
 ## What is published besides builds
 
-- **This documentation,** and the build that **Nightly** goes to on nesemu's page, are on
-  emuforge.org after the site's next build. It is made on
-  a timer, and nothing has to be done for it.
-- **Compatibility results** are published by a person, after a sweep whose pictures
-  were looked at
-  ([publish results](https://github.com/emuforge/harness/blob/main/guides/playbooks/publish-results.md)).
+- **Documentation and release links:** published to `emuforge.org/emulators/nesemu/` automatically
+  when `report.yml` triggers the site build (and on an hourly fallback timer).
+- **Compatibility results:** published through pull requests to `nesemu-compatibility` after
+  sweeps ([publish results](https://github.com/emuforge/harness/blob/main/guides/playbooks/publish-results.md)).
 
-Nothing that was published is deleted, and `main` only moves forward: results name
-the commit that they are from.
+Nothing published is deleted, and `main` history is never rewritten: results name the commit they
+came from.
