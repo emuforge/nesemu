@@ -249,9 +249,49 @@ impl Apu {
         }
     }
 
+    /// Whether the delta modulation channel can do nothing on its own: no byte is playing,
+    /// none is buffered, and none are left to read.
+    #[inline(always)]
+    pub fn dmc_is_idle(&self) -> bool {
+        self.dmc.playing.is_none() && self.dmc.byte.is_none() && self.dmc.left == 0
+    }
+
+    /// Advances an idle DMC's clock and bit counter by `steps` silent shifts.
+    #[inline]
+    fn advance_idle_dmc(&mut self, steps: u32) {
+        self.dmc_at += steps * self.dmc.rate;
+        let bits = u32::from(self.dmc.bits);
+        self.dmc.bits =
+            if steps <= bits { (bits - steps) as u8 } else { (8 - ((steps - bits) & 7) as u8) & 7 };
+    }
+
+    /// Catches up an idle DMC until `dmc_at + 2 * cycle > to`, matching `run_dmc`.
+    #[inline]
+    pub fn catch_up_idle_dmc_le(&mut self, to: Clock) {
+        debug_assert!(self.dmc_is_idle());
+        let trigger = self.dmc_at + 2 * self.timing.cycle;
+        if trigger <= to {
+            let steps = (to - trigger) / self.dmc.rate + 1;
+            self.advance_idle_dmc(steps);
+        }
+    }
+
+    /// Catches up an idle DMC until `dmc_at >= limit`, matching `end_frame`.
+    #[inline]
+    pub fn catch_up_idle_dmc_lt(&mut self, limit: Clock) {
+        debug_assert!(self.dmc_is_idle());
+        if self.dmc_at < limit {
+            let steps = (limit - self.dmc_at).div_ceil(self.dmc.rate);
+            self.advance_idle_dmc(steps);
+        }
+    }
+
     /// When something here next needs the processor to look.
     pub fn next(&self) -> Clock {
-        let mut next = (self.dmc_at + 2 * self.timing.cycle).min(self.irq_at);
+        let mut next = self.irq_at;
+        if !self.dmc_is_idle() {
+            next = next.min(self.dmc_at + 2 * self.timing.cycle);
+        }
         for at in [self.dmc.load_at, self.dmc.abort_at] {
             if at != 0 {
                 next = next.min(at + 2 * self.timing.cycle);
@@ -284,6 +324,9 @@ impl Apu {
                 self.sound.write(address, data);
             }
             0x4010 => {
+                if self.dmc_is_idle() {
+                    self.catch_up_idle_dmc_le(now);
+                }
                 self.dmc.ctrl = data;
                 self.dmc.rate = self.timing.rates[usize::from(data & 0x0f)] * self.timing.cycle;
                 if data & IRQ == 0 {
@@ -329,6 +372,7 @@ impl Apu {
             dmc.left = dmc.length;
             dmc.address = dmc.start;
             dmc.enabled_at = wires.now + 3 * self.timing.cycle;
+            wires.wake_at(self.dmc_at + 2 * self.timing.cycle);
             if dmc.byte.is_none() {
                 // The first read halts the processor three cycles after a write in a put cycle,
                 // and four after one in a get cycle.
@@ -517,6 +561,65 @@ impl Stateful for Apu {
             || !self.timing.rates.contains(&(self.dmc.rate / self.timing.cycle))
         {
             io.fail("the sound unit cannot be like this");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn numbers(mut seed: u64) -> impl FnMut() -> u64 {
+        move || {
+            seed = seed.wrapping_mul(0x5851_f42d_4c95_7f2d).wrapping_add(0x1405_7b7e_f767_814f);
+            seed >> 33
+        }
+    }
+
+    #[test]
+    fn idle_dmc_catch_up_matches_playing_each_bit_in_random_states() {
+        let mut next = numbers(0x4d43_0001);
+        for region in Region::ALL {
+            let cycle = region.cycle();
+            let frame = region.frame();
+            for _ in 0..2_000 {
+                let mut fast = Apu::new(region);
+                let rate_idx = (next() % 16) as usize;
+                fast.dmc.rate = fast.timing.rates[rate_idx] * cycle;
+                fast.dmc.bits = (next() % 8) as u8;
+                let base_offset = (next() as Clock) % cycle;
+                fast.dmc_at = ((next() as Clock) % 600) * cycle + base_offset;
+                assert!(fast.dmc_is_idle());
+                assert_eq!(fast.next(), fast.irq_at);
+
+                let mut exact = fast.clone();
+                let to = ((next() as Clock) % (frame / cycle + 10)) * cycle + base_offset;
+                let put_before = fast.is_put_cycle(to);
+                let put_zero_before = fast.is_put_cycle(0);
+
+                fast.catch_up_idle_dmc_le(to);
+                while exact.dmc_at + 2 * cycle <= to {
+                    assert_eq!(exact.play_bit(), None);
+                }
+                assert_eq!(
+                    (fast.dmc_at, fast.dmc.bits),
+                    (exact.dmc_at, exact.dmc.bits),
+                    "le mismatch ({region:?}, rate_idx={rate_idx}, to={to})"
+                );
+                assert_eq!(fast.is_put_cycle(to), put_before, "put parity at {to}");
+                assert_eq!(fast.is_put_cycle(0), put_zero_before, "put parity at 0");
+
+                let limit = ((next() as Clock) % (frame / cycle + 10)) * cycle + base_offset;
+                fast.catch_up_idle_dmc_lt(limit);
+                while exact.dmc_at < limit {
+                    assert_eq!(exact.play_bit(), None);
+                }
+                assert_eq!(
+                    (fast.dmc_at, fast.dmc.bits),
+                    (exact.dmc_at, exact.dmc.bits),
+                    "lt mismatch ({region:?}, rate_idx={rate_idx}, limit={limit})"
+                );
+            }
         }
     }
 }

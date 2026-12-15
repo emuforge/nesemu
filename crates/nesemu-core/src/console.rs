@@ -141,7 +141,7 @@ impl<B: Board> Bus for Machine<B> {
         }
         // This is between instructions, so a first read that is due halts the next one's fetch.
         self.run_first_read(wires, wires.now, wires.pc);
-        if self.apu.dmc_at + 2 * self.region.cycle() < wires.now {
+        if !self.apu.dmc_is_idle() && self.apu.dmc_at + 2 * self.region.cycle() < wires.now {
             self.run_dmc(wires, wires.now, 0);
         }
         if self.apu.is_irq_due(wires.now) {
@@ -164,7 +164,7 @@ impl<B: Board> Bus for Machine<B> {
     #[inline(always)]
     fn dma(&mut self, wires: &mut Wires, address: u16) {
         self.run_first_read(wires, wires.now, address);
-        if self.apu.dmc_at + 2 * self.region.cycle() <= wires.now {
+        if !self.apu.dmc_is_idle() && self.apu.dmc_at + 2 * self.region.cycle() <= wires.now {
             self.run_dmc(wires, wires.now, address);
         }
     }
@@ -361,7 +361,9 @@ impl<B: Board> Machine<B> {
                 let soon = wires.now + self.region.cycle();
                 self.run_first_read(wires, soon, 0);
                 let soon = wires.now + self.region.cycle();
-                if self.apu.dmc_at + 2 * self.region.cycle() <= soon {
+                if self.apu.dmc_is_idle() {
+                    self.apu.catch_up_idle_dmc_le(soon);
+                } else if self.apu.dmc_at + 2 * self.region.cycle() <= soon {
                     self.run_dmc(wires, soon, 0);
                 }
                 self.dma(wires, 0);
@@ -911,9 +913,14 @@ impl<B: Board> Machine<B> {
     fn end_frame(&mut self, wires: &mut Wires) {
         self.ppu.end_frame(wires, &mut self.board);
         let frame = wires.frame;
-        while self.apu.dmc_at < frame {
-            let to = self.apu.dmc_at + 2 * self.region.cycle();
-            self.run_dmc(wires, to, 0);
+        if self.apu.dmc_is_idle() {
+            let limit = frame.max(wires.now.saturating_sub(2 * self.region.cycle()));
+            self.apu.catch_up_idle_dmc_lt(limit);
+        } else {
+            while self.apu.dmc_at < frame {
+                let to = self.apu.dmc_at + 2 * self.region.cycle();
+                self.run_dmc(wires, to, 0);
+            }
         }
         let load_at = self.apu.dmc.load_at;
         if load_at != 0 && load_at < frame {
