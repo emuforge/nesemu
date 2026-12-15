@@ -523,7 +523,11 @@ impl<B: Board> Machine<B> {
     /// Three bits of a sprite's attributes do not exist.
     fn store_oam(&mut self, data: u8) {
         let at = self.ppu.oam_address;
-        self.ppu.oam[usize::from(at)] = if at & 3 == 2 { data & 0xe3 } else { data };
+        let value = if at & 3 == 2 { data & 0xe3 } else { data };
+        if at & 3 == 0 && self.ppu.oam[usize::from(at)] != value {
+            self.ppu.oam_changed();
+        }
+        self.ppu.oam[usize::from(at)] = value;
         self.ppu.oam_address = at.wrapping_add(1);
     }
 
@@ -777,6 +781,9 @@ impl<B: Board> Machine<B> {
             if self.ppu.is_drawing() {
                 self.latch = 0xff;
                 let at = self.ppu.oam_address;
+                if at & 3 == 0 && self.ppu.oam[usize::from(at)] != 0xff {
+                    self.ppu.oam_changed();
+                }
                 self.ppu.oam[usize::from(at)] = 0xff;
                 self.ppu.oam_address = at.wrapping_add(1);
             } else {
@@ -788,6 +795,7 @@ impl<B: Board> Machine<B> {
         }
         self.sprite_dma = None;
         if simple {
+            self.ppu.oam_changed();
             let last = self.ppu.oam[255];
             wires.bus = last;
             self.set_latch(wires, last);
@@ -1540,6 +1548,7 @@ mod tests {
             // One sprite, below the lines that are looked at.
             m.ppu.oam.fill(0xff);
             m.ppu.oam[..4].copy_from_slice(&[100, 1, 2, 3]);
+            m.ppu.oam_changed();
             m.ppu.begin_frame(w);
             m.ppu.run_to(w, &mut m.board, VBLANK_END + (7 * LINE + 290) * ppu::DOT);
             w.now = VBLANK_END + (8 * LINE + 200) * ppu::DOT;

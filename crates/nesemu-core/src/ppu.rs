@@ -172,6 +172,10 @@ struct Lines {
     frame: u64,
     kept: [Kept; HEIGHT],
     changed: Changed,
+    /// Which sprites intersect each visible line, one bit per OAM entry.
+    oam_rows: [u64; HEIGHT],
+    /// Whether `oam_rows` must be rebuilt before the next fast line.
+    oam_rows_dirty: bool,
 }
 
 /// The base's value for "OAM is not corrupted".
@@ -436,6 +440,8 @@ impl Ppu {
                 frame: 2,
                 kept: [Kept::default(); HEIGHT],
                 changed: Changed { now: 0, rows: [[0; 32]; 4], patterns: [0; 32], colors: 0 },
+                oam_rows: [0; HEIGHT],
+                oam_rows_dirty: true,
             }),
         };
         ppu.update_colors(ppu.mask);
@@ -713,9 +719,19 @@ impl Ppu {
         }
     }
 
+    /// Marks the cached per-line OAM visibility map dirty after OAM changes.
+    #[inline(always)]
+    pub fn oam_changed(&mut self) {
+        self.lines.oam_rows_dirty = true;
+    }
+
     /// Sets what `$2000` says about sprites.
     pub fn update_sprite_height(&mut self, ctrl: u8) {
-        self.sprite_height = if ctrl & ctrl::TALL != 0 { 16 } else { 8 };
+        let height = if ctrl & ctrl::TALL != 0 { 16 } else { 8 };
+        if self.sprite_height != height {
+            self.sprite_height = height;
+            self.lines.oam_rows_dirty = true;
+        }
     }
 
     /// Sets what `$2001` shows, from the dot the PPU is on.
@@ -835,6 +851,7 @@ impl Ppu {
         self.sprites.corrupt = NOT_CORRUPT;
         if row != 0 {
             self.oam.copy_within(0..8, row);
+            self.lines.oam_rows_dirty = true;
         }
     }
 
@@ -1078,15 +1095,12 @@ impl Ppu {
     #[inline(never)]
     fn run<B: Board>(&mut self, wires: &mut Wires, board: &mut B) {
         let rendering = self.mask & mask::RENDERING != 0;
-        // The sprites in each line. Nothing changes OAM while the PPU catches up.
-        let mut rows = [0u64; HEIGHT];
-        let mut sorted = false;
         loop {
             let fast = (!B::WATCHES || B::LINES) && !B::SEES_PPU && rendering && self.dot == 0;
             if fast && self.can_draw_line() {
-                if !sorted {
-                    sorted = true;
-                    self.sort_sprites(&mut rows);
+                if self.lines.oam_rows_dirty {
+                    self.sort_sprites();
+                    self.lines.oam_rows_dirty = false;
                 }
                 let whole = self.count >= LINE && self.line < VBLANK - 1;
                 // With `shadow`, each line that is drawn at once is drawn dot by dot too.
@@ -1106,7 +1120,7 @@ impl Ppu {
                 if B::LINES {
                     self.rise_for_tiles(wires, board);
                 }
-                self.draw_line(board, rows[self.line as usize]);
+                self.draw_line(board, self.lines.oam_rows[self.line as usize]);
                 if whole {
                     self.finish_line(wires, board);
                 }
@@ -1328,13 +1342,16 @@ impl Ppu {
             self.dot = 256;
             return;
         }
-        let mut pixels = [0u8; WIDTH];
-        pixels.copy_from_slice(&line[usize::from(self.scroll.fine_x & 7)..][..WIDTH]);
-        pixels[..8].iter_mut().for_each(|p| *p &= self.background_mask);
+        let pixels: &mut [u8; WIDTH] = (&mut line[usize::from(self.scroll.fine_x & 7)..][..WIDTH])
+            .try_into()
+            .expect("one line");
+        if self.background_mask != 0xff {
+            pixels[..8].iter_mut().for_each(|p| *p &= self.background_mask);
+        }
         if self.background_show[0] == 0 {
             pixels[8..].fill(0);
         }
-        let hit = self.draw_sprites(&mut pixels);
+        let hit = self.draw_sprites(pixels);
         if let Some(y) = keep {
             self.lines.kept[y].hit = hit;
         }
@@ -1342,7 +1359,7 @@ impl Ppu {
         self.sprite_mask = self.sprite_show[0];
         if !self.headless {
             let picture = &mut self.picture[self.target..][..WIDTH];
-            for (out, pixel) in picture.iter_mut().zip(pixels) {
+            for (out, &pixel) in picture.iter_mut().zip(pixels.iter()) {
                 *out = self.colors[usize::from(pixel & 0x1f)];
             }
         }
@@ -1372,7 +1389,7 @@ impl Ppu {
         };
         let active = self.sprites.active.min(8);
         let units = &self.sprites.units[..active];
-        let Lines { frame, kept, changed } = &mut *self.lines;
+        let Lines { frame, kept, changed, .. } = &mut *self.lines;
         let kept = &mut kept[self.target / WIDTH];
         let row = usize::from(a >> 5 & 31);
         let same = kept.frame + 1 == *frame
@@ -1399,8 +1416,14 @@ impl Ppu {
         const BEHIND: u8 = 0x20;
         const ZERO: u8 = 0x40;
         let active = self.sprites.active.min(8);
+        if active == 0 && self.extra_units.is_empty() {
+            return false;
+        }
         let mut over = [0u8; WIDTH + 8];
         let mut touched = 0u64;
+        let sprite_mask = self.sprite_mask;
+        let sprite_show = self.sprite_show[0];
+        let same_mask = sprite_mask == sprite_show;
         // Extra sprites beyond the hardware 8-sprite cap have lower priority than the first 8.
         if !self.extra_units.is_empty() {
             for unit in self.extra_units.iter_mut().rev() {
@@ -1409,13 +1432,26 @@ impl Ppu {
                 if unit.shift >= 8 {
                     continue;
                 }
-                touched |= 3 << (x >> 3);
                 let flags = if unit.behind != 0 { BEHIND } else { 0 } | unit.palette;
                 let from = usize::from(unit.shift);
-                for (i, &pixel) in unit.pixels[from..].iter().enumerate() {
-                    let mask = if x + i < 8 { self.sprite_mask } else { self.sprite_show[0] };
-                    if pixel & mask != 0 {
-                        over[x + i] = flags + pixel;
+                if x >= 8 || same_mask {
+                    if sprite_show != 0 {
+                        touched |= 3 << (x >> 3);
+                        for (out, &pixel) in
+                            over[x..][..8 - from].iter_mut().zip(&unit.pixels[from..])
+                        {
+                            if pixel & sprite_show != 0 {
+                                *out = flags + pixel;
+                            }
+                        }
+                    }
+                } else {
+                    touched |= 3 << (x >> 3);
+                    for (i, &pixel) in unit.pixels[from..].iter().enumerate() {
+                        let mask = if x + i < 8 { sprite_mask } else { sprite_show };
+                        if pixel & mask != 0 {
+                            over[x + i] = flags + pixel;
+                        }
                     }
                 }
                 unit.shift += (8 - from).min(WIDTH - x) as u8;
@@ -1428,14 +1464,26 @@ impl Ppu {
             if unit.shift >= 8 {
                 continue;
             }
-            touched |= 3 << (x >> 3);
             let flags = if unit.behind != 0 { BEHIND } else { 0 };
             let flags = flags | if unit.zero != 0 { ZERO } else { 0 } | unit.palette;
             let from = usize::from(unit.shift);
-            for (i, &pixel) in unit.pixels[from..].iter().enumerate() {
-                let mask = if x + i < 8 { self.sprite_mask } else { self.sprite_show[0] };
-                if pixel & mask != 0 {
-                    over[x + i] = flags + pixel;
+            if x >= 8 || same_mask {
+                if sprite_show != 0 {
+                    touched |= 3 << (x >> 3);
+                    for (out, &pixel) in over[x..][..8 - from].iter_mut().zip(&unit.pixels[from..])
+                    {
+                        if pixel & sprite_show != 0 {
+                            *out = flags + pixel;
+                        }
+                    }
+                }
+            } else {
+                touched |= 3 << (x >> 3);
+                for (i, &pixel) in unit.pixels[from..].iter().enumerate() {
+                    let mask = if x + i < 8 { sprite_mask } else { sprite_show };
+                    if pixel & mask != 0 {
+                        over[x + i] = flags + pixel;
+                    }
                 }
             }
             unit.shift += (8 - from).min(WIDTH - x) as u8;
@@ -1467,7 +1515,9 @@ impl Ppu {
 
     /// Finds which sprites each line finds, one bit for each.
     #[inline(never)]
-    fn sort_sprites(&self, rows: &mut [u64; HEIGHT]) {
+    fn sort_sprites(&mut self) {
+        let rows = &mut self.lines.oam_rows;
+        rows.fill(0);
         for (i, sprite) in self.oam.as_chunks::<4>().0.iter().enumerate() {
             let y = usize::from(sprite[0]);
             let end = (y + self.sprite_height as usize).min(HEIGHT);
@@ -2084,6 +2134,7 @@ impl Stateful for Ppu {
         io.io(&mut self.sprite_height);
         io.io(&mut self.colors);
         io.io(&mut self.target);
+        self.lines.oam_rows_dirty = true;
         if self.sprites.active > 8 {
             io.fail("there are more than eight sprites in a line");
         }

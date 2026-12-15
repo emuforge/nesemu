@@ -371,3 +371,49 @@ fn line_12_never_rises_more_often_than_the_ppu_says_that_it_can() {
     }
     assert!(waits > 1000, "{waits}");
 }
+
+#[test]
+fn cached_oam_rows_invalidation_matches_dot_by_dot() {
+    let mut fast = Test::<false>::with_board();
+    let mut exact = Test::<true>::with_board();
+    for i in 0..16 {
+        let sprite = [(20 + i * 10) as u8, 1, (i & 3) as u8, (i * 12) as u8];
+        fast.ppu.oam[i * 4..][..4].copy_from_slice(&sprite);
+        exact.ppu.oam[i * 4..][..4].copy_from_slice(&sprite);
+    }
+    fast.ppu.oam_changed();
+    exact.ppu.oam_changed();
+    // Test with left-8 clipping enabled (`sprite_mask != sprite_show[0]`).
+    let clipped = mask::BACKGROUND | mask::SPRITES;
+    fast.show(clipped);
+    exact.show(clipped);
+    fast.frame();
+    exact.frame();
+    assert_eq!(fast.ppu.picture, exact.ppu.picture);
+
+    // Toggle tall sprites (invalidates `oam_rows` via `update_sprite_height`).
+    fast.ppu.ctrl = ctrl::TALL;
+    exact.ppu.ctrl = ctrl::TALL;
+    fast.ppu.update_sprite_height(ctrl::TALL);
+    exact.ppu.update_sprite_height(ctrl::TALL);
+    fast.frame();
+    exact.frame();
+    assert_eq!(fast.ppu.picture, exact.ppu.picture);
+
+    // Mutate OAM and mark dirty, then check savestate reload invalidates cached rows too.
+    let mut saved = StateIo::save();
+    fast.ppu.state(&mut saved);
+    let bytes = saved.into_bytes();
+
+    fast.ppu.oam.fill(0xff);
+    fast.ppu.oam_changed();
+    fast.frame();
+    assert_ne!(fast.ppu.picture, exact.ppu.picture);
+
+    let mut load = StateIo::load(bytes);
+    fast.ppu.state(&mut load);
+    fast.ppu.forget_lines();
+    fast.frame();
+    exact.frame();
+    assert_eq!(fast.ppu.picture, exact.ppu.picture);
+}
