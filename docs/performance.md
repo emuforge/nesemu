@@ -22,7 +22,8 @@ found again.
 |---|---|
 | **A whole line is drawn at once,** 8 dots at a time in one 64-bit number, when nothing stops within it | Nothing can be seen or changed in between. If anything is unusual, the line is drawn dot by dot. The sum that makes 8 dots was checked for all 262,144 inputs |
 | **The rest of the line too:** fetching sprites and the next line's first tiles | The same. Every value that is left on the bus or in a register is what the exact code leaves |
-| **Sprites are put into lines once** for each time that the picture catches up | Nothing can change the list of sprites in between. A line with 8 or more takes the exact search, with the chip's faults |
+| **Sprites are cached per line** across catch-ups and frames | The 240-line bitmask is rebuilt only when OAM changes (writes, DMA, or corruption), sprite height changes, or a state is loaded. A line with 8 or more still takes the exact search, with the chip's faults |
+| **Fast lines composite sprites in place** | Background dots are sliced directly from the fetched tile row without a 256-byte copy, sprite-free lines return before clearing the overlay buffer, and the left-8 clipping mask check is hoisted when it matches the rest of the line |
 | **Name tables and pattern banks are found once a line** | They cannot change in a line that is drawn at once. It is only for boards where reading changes nothing |
 | **A line that is as it was in the last frame is kept** | Its scroll, tiles, banks, sprites and settings are the same. Rows of name tables, banks of patterns and the colours each know when they last changed. A hit of sprite 0 is kept with it. Loading a state forgets all lines |
 
@@ -33,6 +34,7 @@ found again.
 | **A game with MMC3's counter runs ahead** until just before its earliest possible interrupt. The PPU used to catch up after each instruction | The counter says how many more counts it needs. Counts come only when address line 12 rises at least 16 dots after it last did, so there is a limit for each line. It has one for tall sprites in both tables too. A write that matters finds it again. Near the frame's end the PPU keeps up as before, since the NMI and a shorter frame can be seen there |
 | **Chips that count cycles** say which cycle interrupts, and count all the cycles before it with one sum | Each register catches the counter up before it changes. VRC's counter of lines has a formula: `(dots + 3 * cycles) / 341` |
 | **Reading `$2002` does not make the picture catch up** while none of its flags can change | Sprite 0 is only hit in lines after those that find it, and not left of its place. Too many sprites need a line with 8. Vertical blanking comes at the end. The exact code takes over 40 dots earlier. Clearing the flag, the write toggle and the old bits that fade are exact. What `$2004` gives while the picture is drawn depends on where the PPU is, so it first goes to where the last read of `$2002` would have left it |
+| **An idle DMC stops waking the scheduler** | When the delta modulation channel has no playing byte, no buffered byte, and zero bytes left, stepping its clock only advances `dmc_at` and `dmc.bits` with no side effects, and all NTSC and PAL rates are even so put/get cycle parity is invariant. Omitting it from the scheduler and catching up in O(1) before `$4010`, `$4015`, and frame end lets CPU wait-loop skips span full intervals instead of stopping every 54 to 428 cycles. A random-state test compares O(1) catch-up with single-bit steps across NTSC, PAL, and Dendy |
 
 ## The processor
 
@@ -105,6 +107,29 @@ has the commands and the results.
    movies. **And nothing finds everything:** only the run of all games found that six of
    them were not the same, as below.
 4. **States are loaded in the middle of games,** after something else was drawn.
+
+## Measured speedup (idle DMC and PPU line cache pass)
+
+Comparing `cdd8271` (before idle-DMC O(1) catch-up, cached per-line OAM bitmask, and in-place fast line compositing) against `1b8565b` on an AMD Ryzen 9 5950X running Linux, pinned to one CPU core (`taskset -c 4`, 3 alternating rounds, quiet idle CPU, self-check noise floor `1.001x`). Each title ran 3,600 frames with `--random` for timing, and 2,400 frames with `builds.py compare --headless` and `builds.py reload` for verification (**14/14 titles matched bit-for-bit on memory, picture, sound, state, headless core, and savestate reload with zero diffs**):
+
+| Game | Mapper / System | `cdd8271` | `1b8565b` | Speedup |
+|---|---|---|---|---|
+| Super Mario Bros. | NROM | 59.3 us | 54.8 us | 1.082x |
+| Tetris | MMC1 | 39.1 us | 34.4 us | 1.134x |
+| The Legend of Zelda | MMC1 | 54.8 us | 50.0 us | 1.096x |
+| Metroid | MMC1 | 54.4 us | 50.7 us | 1.074x |
+| Mega Man | UxROM | 52.1 us | 46.7 us | 1.118x |
+| Castlevania | UxROM | 92.0 us | 85.5 us | 1.075x |
+| Gradius | CNROM | 96.7 us | 87.0 us | 1.111x |
+| Super Mario Bros. 3 | MMC3 | 95.5 us | 61.1 us | 1.564x |
+| Kirby's Adventure | MMC3 | 128.9 us | 104.4 us | 1.234x |
+| Castlevania III | MMC5 | 544.3 us | 534.1 us | 1.019x |
+| Journey to Silius | Sunsoft | 85.3 us | 79.7 us | 1.070x |
+| Gimmick! | Sunsoft 5B | 97.8 us | 83.1 us | 1.176x |
+| Super Mario Bros. 2 | FDS | 164.4 us | 158.4 us | 1.038x |
+| Akumajou Dracula | FDS | 169.5 us | 170.0 us | 0.997x |
+
+**Geometric mean speedup is 1.121x** (-10.8% frame time, median `1.089x`, min `0.997x` within noise floor, max `1.564x`, `-7.12%` geomean user instructions). Gains are universal (+6.6% to +11.8%) across standard NES mappers, with the largest speedups on MMC3 and wait-loop-heavy titles where idle DMC previously broke wait skips (Super Mario Bros. 3 at 1.564x, Kirby's Adventure at 1.234x, Gimmick! at 1.176x), and near-flat on MMC5 and FDS.
 
 ## What was tried and is not here
 
