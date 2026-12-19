@@ -43,7 +43,7 @@ or the commit's message for a pre-release, followed by the CI report. Published 
 Every published artifact carries a GitHub build provenance attestation:
 
 ```sh
-gh attestation verify <file> --repo emuforge/nesemu
+gh attestation verify <file> --repo emuforge/nesemu --signer-repo emuforge/forge
 ```
 
 `nesemu --version` prints the commit or release version a binary was built from.
