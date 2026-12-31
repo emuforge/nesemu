@@ -85,13 +85,14 @@ sideloading.
 
 | Workflow | Runs on | Does |
 |---|---|---|
-| `ci.yml` | pull requests, pushes to `main`, version tags | calls `emuforge/forge`'s `emulator.yml` (format, clippy, tests, docs check, cargo-deny) and `emulator-release.yml` (Linux x86-64/arm64 glibc + musl, universal macOS, iOS arm64, Windows x86-64, Android arm64, WebAssembly, and GitHub release publishing) |
-| `report.yml` | completion of `ci.yml` | calls `emuforge/forge`'s `build-report.yml`: attaches `ci-report.json`, posts a Discord build report, and triggers a site/hub refresh |
+| `ci.yml` | pull requests, pushes to `main`, version tags | calls `emuforge/forge`'s `emulator.yml` (format, clippy, tests, bins, docs check, cargo-deny) and `emulator-release.yml` (Linux x86-64/arm64 glibc + musl, universal macOS, iOS arm64, Windows x86-64, Android arm64, WebAssembly, and GitHub release publishing) |
+| `report.yml` | completion of `ci.yml` | calls `emuforge/forge`'s `build-report.yml`: attaches `ci-report.json`, posts a Discord build report, and dispatches refreshes of `hub`, `wasmemu`, and `emuforge.org` |
 
 ## What is published besides builds
 
-- **Documentation and release links:** published to `emuforge.org/emulators/nesemu/` automatically
-  when `report.yml` triggers the site build (and on an hourly fallback timer).
+- **Documentation, `wasmemu`, and release links:** published to `emuforge.org/emulators/nesemu/`,
+  `hub`, and `wasmemu.emuforge.org` automatically when `report.yml` dispatches refreshes (and on an
+  hourly fallback timer).
 - **Compatibility results:** published through pull requests to `nesemu-compatibility` after
   sweeps ([publish results](https://github.com/emuforge/harness/blob/main/guides/playbooks/publish-results.md)).
 

@@ -9,7 +9,7 @@ emuforge emulators alongside NES, Famicom, Famicom Disk System, and Dendy hardwa
 
 | Feature | State |
 |---|---|
-| Standalone app, libretro core, `forge-c` v0.2 library, and WebAssembly core | started: standalone, libretro + `forge-c` (`apps/nesemu-libretro`), and zero-import Wasm (`apps/nesemu-wasm`) are done; unified single-binary wrapping is planned |
+| Standalone app, libretro core, `forge-c` library, and WebAssembly core | started: standalone, libretro + `forge-c` (`apps/nesemu-libretro`), and zero-import Wasm (`apps/nesemu-wasm`) are done; unified single-binary wrapping is planned |
 | Game loading from command line and file picker (`.nes`, `.fds`, `.qd`, `.zip`) | done |
 | Shared `forge-app` menu overlay: pause, savestates, controls, settings, reset, quit | done |
 | Window, fullscreen, aspect ratio (`4:3`, `Square` with `1:1`/`8:7` dots, stretch), VSync, FPS display, screenshots | done |

@@ -22,8 +22,8 @@ individual games do belongs in the
 | App | Crate | State |
 |---|---|---|
 | Standalone app | `apps/nesemu` | Implemented on `forge-app`: Linux (x86-64/arm64, glibc/musl), macOS (universal), iOS (arm64), Windows (x86-64), Android (arm64); overlay menu, 10 savestate slots, fast forward, 7 default-built extras |
-| Libretro and `forge-c` core | `apps/nesemu-libretro` | Implemented on `forge-libretro` and `forge-c` v0.2: exports both `retro_*` and `emuforge_*` with controller SVG/layout assets |
-| WebAssembly core | `apps/nesemu-wasm` | Implemented on `forge-wasm`: zero-import `wasm32-unknown-unknown` core with `.zip`/ROM loading |
+| Libretro and `forge-c` core | `apps/nesemu-libretro` | Implemented on `forge-libretro` and `forge-c`: exports both `retro_*` and `emuforge_*` with controller SVG/layout assets |
+| WebAssembly core | `apps/nesemu-wasm` | Implemented on `forge-wasm`: zero-import `wasm32-unknown-unknown` core with `wasmemu` channel publishing and `.zip`/ROM loading |
 | Developer CLI | `apps/nesemu-dev` | Implemented: `run`, `verify`, `core`, `reload`, `search`, `state`, `shot`, `ram`, `bootcheck`, plus `compare`/`handoff` behind `--features firmware` |
 | Compatibility lab | `apps/nesemu-lab` | Implemented: headless collection sweeps and compatibility result packing |
 

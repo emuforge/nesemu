@@ -76,6 +76,12 @@ device gets it automatically; otherwise choose it manually in the menu:
 
 ## Settings
 
+Press `F1`, `Escape`, or the gamepad Guide button in standalone mode to open the shared
+`forge-app` mini-frontend pause menu. It supports gamepad, keyboard, mouse, and touch navigation
+across 16 languages (matching the OS locale automatically), with DPI-aware landscape and portrait
+layouts, ten savestate slot cards with thumbnails, and categorized display, audio, core, controls,
+and touch settings.
+
 The menu contains shared `forge-app` settings (Fullscreen, Aspect, VSync, Show FPS, Volume) plus
 the NES settings below (defined in `apps/nesemu/src/lib.rs` and saved in `settings.txt`):
 
@@ -128,23 +134,7 @@ storage on Android/iOS. Use `--data-dir` to override.
   the existing save to `<id>.before-state-<n>.sav` (keeping the last ten backups). Incompatible or
   corrupt states are rejected cleanly ([Savestates](savestates.md)).
 
-## Libretro, `forge-c`, and WebAssembly
-
-- **Libretro (`nesemu-libretro`):** Install into RetroArch or another libretro front end with:
-  ```sh
-  nesemu --install-libretro ~/.config/retroarch/cores
-  ```
-  All core and extra settings appear as core options. Standard RetroPad mapping binds South = B
-  and East = A. Light gun, Power Pad, and paddle inputs are not exposed through libretro yet.
-  Custom `.pal` files are read from `nesemu/palettes` inside the front end's save or system
-  directory.
-- **`forge-c` ABI:** The same dynamic library (`nesemu_libretro`) also exports the `emuforge_*`
-  v0.2 C API with embedded NES controller SVG/layout metadata for multi-system front ends.
-- **WebAssembly (`nesemu-wasm`):** Published as `<prefix>-wasm32.zip` (`nesemu.wasm`,
-  `nesemu.json`, `emuforge-wasm.mjs`, `emuforge-wasm.d.ts`) with zero host imports and native
-  `.zip`/ROM loading.
-
-## Platform notes
+## Platform notes and the emuforge ecosystem
 
 - **Linux (x86-64 and arm64, glibc 2.28+ and musl):** AppImage and `.tar.gz` bundles; Wayland and
   X11 supported via `forge-app`.
@@ -154,6 +144,24 @@ storage on Android/iOS. Use `--data-dir` to override.
 - **iOS (arm64):** Sideload the unsigned/ad-hoc `.ipa` or embed `nesemu_core.framework`.
 - **Windows (x86-64):** Portable `.zip` with static MSVC CRT (no redistributables needed).
 - **Android (arm64):** Install the signed `.apk`; games are opened via the system document picker.
+- **WebAssembly (`nesemu-wasm`) and [wasmemu](https://emuforge.org/web/):** Zero-import
+  `nesemu.wasm` module paired with `forge`'s shared `emuforge-worker.mjs` runtime and
+  `wasmemu-ui.wasm` in-game overlay, with native `.zip`/ROM loading. Published automatically to
+  the `stable` and `nightly` channels at `wasmemu.emuforge.org` for embedding with
+  `<emuforge-player>` or bundling with `wasmemu-pack`.
+- **[emuforge frontend](https://emuforge.org/frontend/):** Multi-system desktop and mobile app
+  that downloads nesemu's SHA-256-verified `forge-c` core on demand and shares battery/FDS saves
+  and savestates with standalone builds.
+- **[emuserver](https://emuforge.org/server/):** Self-hosted library server that plays your games
+  in any browser via WebAssembly or streams them from the server, pairs with the emuforge app for
+  native playback, and syncs saves and savestates across devices.
+- **Libretro and `forge-c` (`nesemu-libretro`):** Install into RetroArch or another libretro
+  front end with `nesemu --install-libretro ~/.config/retroarch/cores`. All core and extra
+  settings appear as core options. Standard RetroPad mapping binds South = B and East = A. Light
+  gun, Power Pad, and paddle inputs are not exposed through libretro yet. Custom `.pal` files are
+  read from `nesemu/palettes` inside the front end's save or system directory. The same dynamic
+  library (`nesemu_libretro`) also exports the `emuforge_*` C API with embedded NES controller
+  SVG/layout metadata for multi-system front ends.
 
 ## Troubleshooting
 

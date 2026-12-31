@@ -20,13 +20,13 @@ are sufficient; the window renders with Metal.
 cargo build --release
 cargo test --workspace
 tools/check.sh          # full CI suite (run before every push)
-tools/check.sh clippy   # single check: format, clippy, tests, licenses, or markdown
+tools/check.sh clippy   # single check: format, clippy, tests, bins, licenses, or markdown
 ```
 
 ## Workspace layout and extras
 
 The shared app shell, savestates, libretro/`forge-c`/Wasm adapters, and shared extras come from
-`emuforge/forge` at the commit pinned in `Cargo.toml`.
+`emuforge/forge` at the commit pinned in the workspace manifests.
 
 Optional extras live in `extras/` (`extras/palettes`, `extras/hdnes`) or in `forge`
 (`forge-extra-overscan`, `forge-extra-ntsc`, `forge-extra-speed`, `forge-extra-autofire`). All
